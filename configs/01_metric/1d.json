@@ -1,0 +1,14 @@
+{
+  "experiment": "metric",
+  "seed": 42,
+  "target_nodes": 600,
+  "max_ticks": 1200,
+  "graph": {
+    "max_rank": 0,
+    "top_splits": 0,
+    "spread_passes": 0,
+    "edge_flips": false,
+    "flip_passes": 0,
+    "mature_age": 4
+  }
+}
