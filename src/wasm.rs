@@ -179,18 +179,23 @@ impl SimState {
             }
 
             // Gentle radial expansion on active frontier keeps closed shells inflated without
-            // imposing any coordinate grid; for 1D tube, gentle +X unroll separates rings visually.
+            // imposing any coordinate grid; for 1D tube, gentle centered X unroll separates rings visually.
             let dgen = self.graph.diag_gen();
+            let mid_gen = if is_tube {
+                dgen.iter().copied().max().unwrap_or(0) as f32 * 0.5
+            } else {
+                0.0
+            };
             for u in 0..n {
-                if u == 6 {
-                    // Pin solid center near origin so the graph doesn't drift off-screen.
+                if !is_tube && u == 6 {
+                    // Pin solid center near origin so closed shells don't drift off-screen.
                     self.pos[u * 3] = 0.0;
                     self.pos[u * 3 + 1] = 0.0;
                     self.pos[u * 3 + 2] = 0.0;
                     continue;
                 }
                 if is_tube {
-                    let target_x = (dgen[u] as f32) * 0.85;
+                    let target_x = (dgen[u] as f32 - mid_gen) * 0.85;
                     fx[u] += (target_x - self.pos[u * 3]) * 0.08;
                 } else if !is_hyp && self.graph.child[u] == NONE {
                     let ux = self.pos[u * 3];
