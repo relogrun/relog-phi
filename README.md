@@ -7,17 +7,10 @@ Inside `src/core/`: zero coordinates `(x, y, z)`, zero floating-point types (`f3
 
 ## Run
 
-Run all code and physics tests:
+Run all tests:
 
 ```bash
 cargo test --release
-```
-
-Or run them separately:
-
-```bash
-cargo test --test core_unit
-cargo test --release --test physics
 ```
 
 Run any experiment config from `configs/`:
