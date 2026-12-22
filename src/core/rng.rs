@@ -37,12 +37,14 @@ impl Rng {
         (self.next_u64() >> 32) as u32
     }
 
-    /// Uniform integer in `0..bound` (returns `0` if `bound == 0`).
+    /// Uniform integer in `0..bound` (returns `0` if `bound <= 1`).
+    /// Computed in `u64` before casting to `usize` so `wasm32` and 64-bit
+    /// native targets stay bit-for-bit identical.
     #[inline]
     pub fn usize_below(&mut self, bound: usize) -> usize {
         if bound <= 1 {
             return 0;
         }
-        (self.next_u64() as usize) % bound
+        (self.next_u64() % (bound as u64)) as usize
     }
 }

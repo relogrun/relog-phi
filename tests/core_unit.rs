@@ -21,6 +21,14 @@ fn rng_is_deterministic_and_non_degenerate() {
         }
     }
     assert!(diff_ac > 60);
+
+    // `usize_below` must use full 64-bit modulo so `wasm32` and 64-bit native match bit-for-bit.
+    let mut r1 = Rng::new(42);
+    let mut r2 = Rng::new(42);
+    for bound in [2usize, 3, 7, 13, 100, 1024] {
+        let expected = (r1.next_u64() % (bound as u64)) as usize;
+        assert_eq!(r2.usize_below(bound), expected);
+    }
 }
 
 #[test]

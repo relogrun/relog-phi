@@ -14,13 +14,14 @@ fn flat_3d_scale_invariance_and_5_seeds() {
         };
         let (_g, r) = exp_01_metric::run(&cfg);
         println!(
-            "[scale N={target_nodes}] ticks={} D={:.2} (R²={:.3}) Flux=1/r^{:.2} (R²={:.3}) deg_max={} deg<=2={:.2}% Δgen<={}",
-            r.ticks, r.dim, r.r2_s, r.beta_flux, r.r2_flux, r.deg_max, r.deg_le_2_pct, r.max_edge_gen_gap
+            "[scale N={target_nodes}] ticks={} D={:.2} (R²={:.3}) Δφ=1/r^{:.2} (R²={:.3}, std/avg={:.1}%) deg_max={} deg<=2={:.2}% Δgen<={}",
+            r.ticks, r.dim, r.r2_s, r.beta_flux, r.r2_flux, r.phi_aniso_pct, r.deg_max, r.deg_le_2_pct, r.max_edge_gen_gap
         );
         assert_eq!(r.nodes, target_nodes);
         assert!(r.max_edge_gen_gap <= 1, "causal phase invariant violated: Δgen={}", r.max_edge_gen_gap);
         assert!((2.75..=3.20).contains(&r.dim), "D out of 3D band at N={target_nodes}: {:.2}", r.dim);
-        assert!(r.r2_flux >= 0.98, "Flux R² too low at N={target_nodes}: {:.4}", r.r2_flux);
+        assert!(r.r2_flux >= 0.98, "Δφ R² too low at N={target_nodes}: {:.4}", r.r2_flux);
+        assert!(r.phi_aniso_pct < 35.0, "harmonic shells too anisotropic at N={target_nodes}: {:.1}%", r.phi_aniso_pct);
         assert!(r.deg_max <= 24, "deg_max too high: {}", r.deg_max);
         assert!(r.deg_le_2_pct < 1.0, "too many degenerate vertices: {:.2}%", r.deg_le_2_pct);
         dims_by_scale.push(r.dim);
@@ -42,20 +43,21 @@ fn flat_3d_scale_invariance_and_5_seeds() {
         };
         let (_g, r) = exp_01_metric::run(&cfg);
         println!(
-            "[seed {seed:>4}] D={:.2} (R²={:.3}) Flux=1/r^{:.2} (R²={:.3}) deg_max={} deg<=2={:.2}% Δgen<={}",
-            r.dim, r.r2_s, r.beta_flux, r.r2_flux, r.deg_max, r.deg_le_2_pct, r.max_edge_gen_gap
+            "[seed {seed:>4}] D={:.2} (R²={:.3}) Δφ=1/r^{:.2} (R²={:.3}, std/avg={:.1}%) deg_max={} deg<=2={:.2}% Δgen<={}",
+            r.dim, r.r2_s, r.beta_flux, r.r2_flux, r.phi_aniso_pct, r.deg_max, r.deg_le_2_pct, r.max_edge_gen_gap
         );
         assert!(r.max_edge_gen_gap <= 1);
         assert!((2.75..=3.20).contains(&r.dim), "seed {seed} D={:.2}", r.dim);
-        assert!((1.65..=2.25).contains(&r.beta_flux), "seed {seed} flux={:.2}", r.beta_flux);
+        assert!((1.75..=2.25).contains(&r.beta_flux), "seed {seed} Δφ={:.2}", r.beta_flux);
         assert!(r.r2_flux >= 0.985, "seed {seed} r2_flux={:.4}", r.r2_flux);
+        assert!(r.phi_aniso_pct < 35.0, "seed {seed} aniso={:.1}%", r.phi_aniso_pct);
         assert!(r.deg_max <= 24);
         d_sum += r.dim;
         f_sum += r.beta_flux;
     }
     let d_mean = d_sum / seeds.len() as f64;
     let f_mean = f_sum / seeds.len() as f64;
-    println!("[5-seed mean @ 12k] D = {d_mean:.2}, Flux = 1/r^{f_mean:.2}");
+    println!("[5-seed mean @ 12k] D = {d_mean:.2}, Δφ = 1/r^{f_mean:.2}");
     assert!((2.85..=3.15).contains(&d_mean));
 }
 

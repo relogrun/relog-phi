@@ -53,15 +53,15 @@ fn main() -> ExitCode {
                     r.nodes, r.edges, r.ticks, r.diameter, r.deg_avg, r.deg_max, r.deg_le_2_pct, r.max_edge_gen_gap
                 );
                 println!(
-                    "  D = {:.2} (S(r) ~ r^{:.2}, R²={:.4})  |  Flux ~ 1/r^{:.2} (R²={:.4})",
-                    r.dim, r.alpha_s, r.r2_s, r.beta_flux, r.r2_flux
+                    "  D = {:.2} (S(r) ~ r^{:.2}, R²={:.4})  |  Δφ ~ 1/r^{:.2} (R²={:.4}, std/avg={:.1}%)",
+                    r.dim, r.alpha_s, r.r2_s, r.beta_flux, r.r2_flux, r.phi_aniso_pct
                 );
                 println!(
                     "  N_shell(gen) ~ gen^{:.2} (R²={:.4})  |  rim_hops = {}..{}",
                     r.shell_gen_exp, r.shell_gen_r2, r.rim_hop_range.0, r.rim_hop_range.1
                 );
-                println!("  hop  |   S(r)   | Flux(r)/Flux(2)");
-                println!("  -----+----------+----------------");
+                println!("  hop  |   S(r)   | Δφ(r)/Δφ(2)");
+                println!("  -----+----------+------------");
                 for &(rad, sr) in &r.shell_s {
                     let fl = r
                         .flux_e

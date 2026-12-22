@@ -56,13 +56,17 @@ pub struct MetricReport {
     pub dim: f64,
     /// Goodness of fit `R²` for `S(r) ~ r^alpha_s`.
     pub r2_s: f64,
-    /// Flux decay exponent `beta_flux` from `Flux(r) ~ 1 / r^beta_flux`.
+    /// Radial Laplace potential-drop exponent `beta_flux` from
+    /// `Δφ(r) = avg_phi(r) - avg_phi(r+1) ~ 1 / (r + 0.5)^beta_flux`.
     pub beta_flux: f64,
-    /// Goodness of fit `R²` for `Flux(r) ~ 1 / r^beta_flux`.
+    /// Goodness of fit `R²` for `Δφ(r) ~ 1 / (r + 0.5)^beta_flux`.
     pub r2_flux: f64,
+    /// Mean angular anisotropy `std(phi) / avg(phi)` over interior BFS shells (`r = 2..=valid_f_hi`),
+    /// expressed as a percentage (`0%` = perfectly isotropic harmonic shells).
+    pub phi_aniso_pct: f64,
     /// Per-radius mean shell count `S(r)` (`r = 1..=valid_s_hi`).
     pub shell_s: Vec<(usize, f64)>,
-    /// Per-radius normalized outward Laplace flux `Flux(r) / Flux(2)` (`r = 1..=valid_f_hi`).
+    /// Per-radius normalized radial Laplace potential drop `Δφ(r) / Δφ(2)` (`r = 1..=valid_f_hi`).
     pub flux_e: Vec<(usize, f64)>,
     /// Coordinate-free isotropy of the frontier from the solid center vertex `6`:
     /// `(min_hop, max_hop)` across frontier vertices (`child == NONE`).
@@ -130,6 +134,7 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
             r2_s: 0.0,
             beta_flux: 0.0,
             r2_flux: 0.0,
+            phi_aniso_pct: 0.0,
             shell_s: Vec::new(),
             flux_e: Vec::new(),
             rim_hop_range: (0, 0),
@@ -188,8 +193,10 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
 
     let mut s_acc = [0.0f64; PROBE_MAX_R + 1];
     let mut f_acc = [0.0f64; PROBE_MAX_R + 1];
-    let mut fc_acc = [0.0f64; PROBE_MAX_R + 1];
-    let mut cnt_r = [0usize; PROBE_MAX_R + 1];
+    let mut aniso_acc = [0.0f64; PROBE_MAX_R + 1];
+    let mut cnt_s = [0usize; PROBE_MAX_R + 1];
+    let mut cnt_f = [0usize; PROBE_MAX_R + 1];
+    let mut min_s_lim = PROBE_MAX_R;
     let mut min_sink_r = PROBE_MAX_R + 4;
 
     for &src in &sources {
@@ -200,15 +207,50 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
             .filter(|&x| x < usize::MAX)
             .max()
             .unwrap_or(1);
-        let sink_r = max_d.saturating_sub(1).clamp(3, PROBE_MAX_R + 4);
+
+        // Place the Dirichlet sink (`phi = 0`) at a complete closed BFS sphere strictly
+        // inside the finite graph: never past the nearest outer frontier (`child == NONE`)
+        // and never past `peak_r + 1`, so no partial/Neumann boundary wall mixes in.
+        let cap_r = max_d.min(PROBE_MAX_R + 4);
+        let mut raw_sh = vec![0usize; cap_r + 1];
+        let mut min_rim_d = cap_r;
+        for (i, &di) in d.iter().enumerate() {
+            if di <= cap_r {
+                raw_sh[di] += 1;
+            }
+            if graph.child[i] == crate::core::graph::NONE && di < min_rim_d {
+                min_rim_d = di;
+            }
+        }
+        let mut peak_r = 2usize.min(cap_r);
+        let mut peak_cnt = 0usize;
+        for r in 2..=cap_r.saturating_sub(1) {
+            if raw_sh[r] >= peak_cnt {
+                peak_cnt = raw_sh[r];
+                peak_r = r;
+            }
+        }
+        // Flat 1D tube (`S(r) ≈ const`): extend sink along the full tube.
+        if peak_r <= 2 && peak_cnt > 0 {
+            for r in 3..=cap_r.saturating_sub(1) {
+                if raw_sh[r] * 2 >= peak_cnt {
+                    peak_r = r;
+                } else {
+                    break;
+                }
+            }
+        }
+        let s_lim = max_d.saturating_sub(2).min(PROBE_MAX_R);
+        min_s_lim = min_s_lim.min(s_lim);
+        let sink_r = (peak_r + 1).min(min_rim_d).min(max_d).clamp(5, PROBE_MAX_R + 4);
         min_sink_r = min_sink_r.min(sink_r);
 
         // Solve discrete Laplace equation `L * phi = 0` via SOR Gauss-Seidel
-        // with unit source at `src` (`phi = 1`) and Dirichlet sink at `d >= sink_r` (`phi = 0`).
+        // with unit source at `src` (`phi = 1`) and closed spherical Dirichlet sink at `d >= sink_r` (`phi = 0`).
         let mut phi = vec![0.0f64; n];
         phi[src] = 1.0;
         let omega = 1.45;
-        for _ in 0..450 {
+        for _ in 0..600 {
             let mut max_diff = 0.0f64;
             for i in 0..n {
                 let di = d[i];
@@ -229,87 +271,79 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
                 }
                 phi[i] = val;
             }
-            if max_diff < 1e-7 {
+            if max_diff < 1e-8 {
                 break;
             }
         }
 
-        let mut sh_cnt = [0usize; PROBE_MAX_R + 1];
-        let mut fl_sum = [0.0f64; PROBE_MAX_R + 1];
-        let mut fl_cnt = [0usize; PROBE_MAX_R + 1];
+        let mut sh_cnt = [0usize; PROBE_MAX_R + 2];
+        let mut phi_sum = [0.0f64; PROBE_MAX_R + 2];
+        let mut phi_sq = [0.0f64; PROBE_MAX_R + 2];
         for i in 0..n {
             let di = d[i];
-            if di <= PROBE_MAX_R {
+            if di <= PROBE_MAX_R + 1 {
                 sh_cnt[di] += 1;
-            }
-            if di >= 1 && di + 1 < sink_r && di <= PROBE_MAX_R {
-                for &j in &adj[i] {
-                    if d[j] == di + 1 {
-                        fl_sum[di] += phi[i] - phi[j];
-                        fl_cnt[di] += 1;
-                    }
-                }
+                phi_sum[di] += phi[i];
+                phi_sq[di] += phi[i] * phi[i];
             }
         }
 
-        let r_lim = sink_r.saturating_sub(2).min(PROBE_MAX_R);
-        for r in 1..=r_lim {
-            if sh_cnt[r] > 0 && fl_cnt[r] > 0 && fl_sum[r] > 1e-12 {
+        for r in 1..=s_lim {
+            if sh_cnt[r] > 0 {
                 s_acc[r] += sh_cnt[r] as f64;
-                f_acc[r] += fl_sum[r] / fl_cnt[r] as f64;
-                fc_acc[r] += fl_cnt[r] as f64;
-                cnt_r[r] += 1;
+                cnt_s[r] += 1;
+            }
+        }
+        // Stay strictly inside the closed spherical sink: `r + 1 < sink_r`.
+        let r_f_lim = sink_r.saturating_sub(2).min(PROBE_MAX_R);
+        for r in 1..=r_f_lim {
+            if sh_cnt[r] > 0 && sh_cnt[r + 1] > 0 {
+                let avg_r = phi_sum[r] / sh_cnt[r] as f64;
+                let avg_next = phi_sum[r + 1] / sh_cnt[r + 1] as f64;
+                let drop = avg_r - avg_next;
+                if drop > 1e-12 && avg_r > 1e-12 {
+                    let var_r = (phi_sq[r] / sh_cnt[r] as f64 - avg_r * avg_r).max(0.0);
+                    let rel_std = var_r.sqrt() / avg_r;
+                    f_acc[r] += drop;
+                    aniso_acc[r] += rel_std;
+                    cnt_f[r] += 1;
+                }
             }
         }
     }
 
     let need_cnt = sources.len().max(1);
-    let max_common_r = min_sink_r.saturating_sub(2).min(PROBE_MAX_R);
+    let max_common_s = min_s_lim;
+    let max_common_f = min_sink_r.saturating_sub(2).min(PROBE_MAX_R);
 
     // Stop power-law fit at the expanding interior peak (before finite-ball outer boundary).
     let mut peak_s_r = 2usize;
     let mut peak_s = 0.0f64;
-    let mut peak_fl_r = 2usize;
-    let mut peak_fc = 0.0f64;
-    for r in 2..=max_common_r {
-        if cnt_r[r] == need_cnt {
+    for r in 2..=max_common_s {
+        if cnt_s[r] == need_cnt {
             let sr = s_acc[r] / need_cnt as f64;
             if sr >= peak_s {
                 peak_s = sr;
                 peak_s_r = r;
             }
-            let fcr = fc_acc[r] / need_cnt as f64;
-            if fcr >= peak_fc {
-                peak_fc = fcr;
-                peak_fl_r = r;
-            }
         }
     }
 
     // For a 1D tube (`S(r) ≈ const`), small noise at `r = 2` can make `peak_s_r == 2`
-    // even though the tube stays constant all the way to `max_common_r`.
+    // even though the tube stays constant all the way to `max_common_s`.
     if peak_s_r <= 2 && peak_s > 0.0 {
-        for r in 3..=max_common_r {
-            if cnt_r[r] == need_cnt && (s_acc[r] / need_cnt as f64) >= 0.5 * peak_s {
+        for r in 3..=max_common_s {
+            if cnt_s[r] == need_cnt && (s_acc[r] / need_cnt as f64) >= 0.5 * peak_s {
                 peak_s_r = r;
             } else {
                 break;
             }
         }
     }
-    if peak_fl_r <= 2 && peak_fc > 0.0 {
-        for r in 3..=max_common_r {
-            if cnt_r[r] == need_cnt && (fc_acc[r] / need_cnt as f64) >= 0.5 * peak_fc {
-                peak_fl_r = r;
-            } else {
-                break;
-            }
-        }
-    }
 
-    let valid_s_hi = peak_s_r.min(max_common_r);
-    let valid_f_hi = peak_fl_r.min(valid_s_hi);
-    let f2 = if cnt_r[2] == need_cnt {
+    let valid_s_hi = peak_s_r.min(max_common_s);
+    let valid_f_hi = valid_s_hi.min(max_common_f);
+    let f2 = if cnt_f[2] == need_cnt {
         (f_acc[2] / need_cnt as f64).max(1e-12)
     } else {
         1.0
@@ -321,9 +355,11 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
     let mut ys_s = Vec::new();
     let mut xs_f = Vec::new();
     let mut ys_f = Vec::new();
+    let mut aniso_sum = 0.0f64;
+    let mut aniso_n = 0usize;
 
     for r in 1..=valid_s_hi {
-        if cnt_r[r] == need_cnt {
+        if cnt_s[r] == need_cnt {
             let sr = s_acc[r] / need_cnt as f64;
             shell_s.push((r, sr));
             if r >= 2 {
@@ -333,15 +369,23 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
         }
     }
     for r in 1..=valid_f_hi {
-        if cnt_r[r] == need_cnt {
+        if cnt_f[r] == need_cnt {
             let fr = f_acc[r] / need_cnt as f64;
             flux_e.push((r, fr / f2));
             if r >= 2 {
-                xs_f.push(r as f64);
+                // `Δφ(r) = avg_phi(r) - avg_phi(r+1)` is centered at midpoint `r + 0.5`.
+                xs_f.push(r as f64 + 0.5);
                 ys_f.push(fr);
+                aniso_sum += aniso_acc[r] / need_cnt as f64;
+                aniso_n += 1;
             }
         }
     }
+    let phi_aniso_pct = if aniso_n > 0 {
+        100.0 * aniso_sum / aniso_n as f64
+    } else {
+        0.0
+    };
 
     let (alpha_s, r2_s) = fit_power_law(&xs_s, &ys_s);
     let (slope_f, r2_flux) = fit_power_law(&xs_f, &ys_f);
@@ -394,6 +438,7 @@ pub fn measure_metric(graph: &Graph) -> MetricReport {
         r2_s,
         beta_flux: -slope_f,
         r2_flux,
+        phi_aniso_pct,
         shell_s,
         flux_e,
         rim_hop_range,
