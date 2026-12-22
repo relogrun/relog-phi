@@ -1,7 +1,7 @@
 //! CLI runner for `relog-phi` JSON experiment configs.
 //!
 //! Usage:
-//!   cargo run --release -- configs/01_metric_3d.json
+//!   cargo run --release -- configs/01_metric/3d.json
 
 use std::env;
 use std::fs;
