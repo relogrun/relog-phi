@@ -18,9 +18,3 @@ Run any experiment config from `configs/`:
 ```bash
 cargo run --release -- configs/01_metric/3d.json
 ```
-
-## Build `sim.wasm`
-
-```bash
-cargo build --release --target wasm32-unknown-unknown --lib
-```
