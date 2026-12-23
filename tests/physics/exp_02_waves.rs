@@ -64,7 +64,7 @@ fn double_slit_feynman_interference_and_single_slit_control() {
                 keep_bulk_q: 4096,
                 keep_rim_q: 3200,
             },
-            wave_ticks: 180,
+            wave_ticks: 240,
             source_period: 24,
             source_amp: 12_000,
             slit_sep: 8,
@@ -87,6 +87,11 @@ fn double_slit_feynman_interference_and_single_slit_control() {
             r.max_constructive_ratio >= 1.15,
             "seed {seed}: expected constructive enhancement >= 1.15x, got {:.2}x",
             r.max_constructive_ratio
+        );
+        assert!(
+            r.min_destructive_ratio < 0.95,
+            "seed {seed}: expected destructive cancellation < 0.95x, got {:.2}x",
+            r.min_destructive_ratio
         );
         vis_sum += r.fringe_visibility;
         max_sum += r.max_constructive_ratio;
@@ -173,7 +178,7 @@ fn audit_barrier_seal_superposition_and_dispersion() {
         f_closed.blocked[u] = true;
     }
     let mut max_leak_closed = 0i32;
-    for _ in 0..180 {
+    for _ in 0..240 {
         exp_02_waves::drive_sources(&mut f_closed, &setup, &cfg);
         f_closed.step(&graph);
         for &u in &setup.screen_nodes {
@@ -198,14 +203,14 @@ fn audit_barrier_seal_superposition_and_dispersion() {
     let mut sig2 = 0.0f64;
     let mut dot = 0.0f64;
     let mut sum2 = 0.0f64;
-    for t in 1..=180 {
+    for t in 1..=240 {
         exp_02_waves::drive_sources(&mut f_ab, &setup, &cfg);
         exp_02_waves::drive_sources(&mut f_a, &setup, &cfg);
         exp_02_waves::drive_sources(&mut f_b, &setup, &cfg);
         f_ab.step(&graph);
         f_a.step(&graph);
         f_b.step(&graph);
-        if t >= 90 {
+        if t >= 193 {
             for &u in &setup.screen_nodes {
                 let y = f_ab.amp(u) as f64;
                 let s = (f_a.amp(u) + f_b.amp(u)) as f64;

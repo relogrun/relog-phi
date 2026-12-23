@@ -113,8 +113,8 @@ fn all_repo_configs_parse_and_validate() {
             .unwrap_or_else(|e| panic!("validation failed in {:?}: {e}", path));
     }
     assert!(
-        files.len() >= 4,
-        "expected at least 4 preset configs, found {}",
+        files.len() >= 7,
+        "expected at least 7 preset configs, found {}",
         files.len()
     );
 }

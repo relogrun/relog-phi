@@ -1,4 +1,4 @@
-//! Minimal zero-dependency `wasm32` FFI bridge for `relog-phi v0.2.0`.
+//! Minimal zero-dependency `wasm32` FFI bridge for `relog-phi v0.2.1`.
 //!
 //! IMPORTANT: All 3D coordinates (`pos`) in this module exist STRICTLY for visual
 //! projection on screen. They are NEVER read by `src/core/graph.rs` or `src/core/field.rs`,
@@ -745,7 +745,7 @@ pub extern "C" fn wave_init(
             keep_bulk_q: keep_bulk_q.clamp(2048, 4096),
             keep_rim_q: keep_rim_q.clamp(0, 4096),
         },
-        wave_ticks: if mode == WaveMode::Pulse { 64 } else { 180 },
+        wave_ticks: if mode == WaveMode::Pulse { 64 } else { 240 },
         source_period: (source_period as usize).clamp(4, 120),
         source_amp: source_amp.clamp(100, 32_000),
         slit_sep: (slit_sep as usize).clamp(2, 40),
@@ -891,7 +891,7 @@ pub extern "C" fn wave_step(n_ticks: u32) -> u32 {
                 }
                 let raw: Vec<(i32, f64, f64)> = bins
                     .into_iter()
-                    .filter(|&(_, (_, _, c))| c > 0)
+                    .filter(|&(_, (_, _, c))| c >= exp_02_waves::MIN_BIN_NODES)
                     .map(|(dr, (sb, ss, c))| (dr, sb / c as f64, ss / c as f64))
                     .collect();
                 let peak_sig = raw

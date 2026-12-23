@@ -3,7 +3,7 @@
   "mode": "double_slit",
   "seed": 42,
   "target_nodes": 30000,
-  "wave_ticks": 180,
+  "wave_ticks": 240,
   "source_period": 24,
   "source_amp": 12000,
   "slit_sep": 8,

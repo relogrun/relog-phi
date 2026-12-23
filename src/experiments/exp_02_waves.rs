@@ -26,8 +26,11 @@ fn default_max_ticks() -> usize {
 }
 
 fn default_wave_ticks() -> usize {
-    180
+    240
 }
+
+/// Minimum detector vertices per `Δr` bin (prevents single-node edge outliers).
+pub const MIN_BIN_NODES: usize = 5;
 
 fn default_source_period() -> usize {
     16
@@ -549,7 +552,10 @@ fn measure_slit_intensity(
     for &u in extra_blocked {
         field.blocked[u] = true;
     }
-    let steady_start = (cfg.wave_ticks / 2).max(24);
+    // Exact full-cycle steady-state window (`2 * source_period` ticks at the end of the run),
+    // matching the online sliding window in `src/wasm.rs` with zero phase-beating bias.
+    let win_len = (cfg.source_period * 2).max(16).min(cfg.wave_ticks);
+    let steady_start = cfg.wave_ticks + 1 - win_len;
     let mut acc = vec![0.0f64; n];
     let mut samples = 0usize;
     for t in 1..=cfg.wave_ticks {
@@ -674,7 +680,7 @@ pub fn run(cfg: &WaveConfig) -> (Graph, Field, WaveSetup, WaveReport) {
             amp_decay_r2 = r2_a;
         }
         WaveMode::DoubleSlit => {
-            // Feynman interference test on the EXACT SAME grown 2D graph:
+            // Feynman interference test on the EXACT SAME grown 3D graph:
             // 1. Both slits open -> `I_AB`
             // 2. Only Slit A open -> `I_A`
             // 3. Only Slit B open -> `I_B`
@@ -695,7 +701,7 @@ pub fn run(cfg: &WaveConfig) -> (Graph, Field, WaveSetup, WaveReport) {
             }
             let raw: Vec<(i32, f64, f64)> = bins
                 .into_iter()
-                .filter(|&(_, (_, _, c))| c > 0)
+                .filter(|&(_, (_, _, c))| c >= MIN_BIN_NODES)
                 .map(|(dr, (sb, ss, c))| (dr, sb / c as f64, ss / c as f64))
                 .collect();
             let scale = raw
@@ -745,7 +751,7 @@ pub fn run(cfg: &WaveConfig) -> (Graph, Field, WaveSetup, WaveReport) {
             }
             let raw: Vec<(i32, f64)> = bins
                 .into_iter()
-                .filter(|&(_, (_, c))| c > 0)
+                .filter(|&(_, (_, c))| c >= MIN_BIN_NODES)
                 .map(|(dr, (s, c))| (dr, s / c as f64))
                 .collect();
             let scale = raw
