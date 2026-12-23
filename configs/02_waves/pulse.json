@@ -1,0 +1,22 @@
+{
+  "experiment": "waves",
+  "mode": "pulse",
+  "seed": 42,
+  "target_nodes": 12000,
+  "wave_ticks": 64,
+  "source_amp": 16000,
+  "graph": {
+    "seed_shape": "ball3d",
+    "max_rank": 2,
+    "top_splits": 3,
+    "spread_passes": 4,
+    "edge_flips": true,
+    "flip_passes": 4,
+    "mature_age": 7
+  },
+  "field": {
+    "stiffness_q": 2048,
+    "keep_bulk_q": 4096,
+    "keep_rim_q": 3200
+  }
+}

@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use relog_phi::core::field::{Field, FieldConfig, Q_R};
 use relog_phi::core::graph::{Graph, GraphConfig};
 use relog_phi::core::rng::Rng;
 use relog_phi::experiments::ExperimentConfig;
@@ -116,4 +117,42 @@ fn all_repo_configs_parse_and_validate() {
         "expected at least 4 preset configs, found {}",
         files.len()
     );
+}
+
+#[test]
+fn field_preserves_s3_norm_tangency_and_determinism() {
+    let mut g = Graph::new(GraphConfig::flat_2d(), 42);
+    g.grow_to(300, 120);
+
+    let mut f1 = Field::new(&g, FieldConfig::default());
+    let mut f2 = Field::new(&g, FieldConfig::default());
+    f1.kick_velocity(6, 12_000);
+    f2.kick_velocity(6, 12_000);
+
+    for _ in 0..20 {
+        f1.step(&g);
+        f2.step(&g);
+    }
+    assert_eq!(f1.q, f2.q);
+    assert_eq!(f1.v, f2.v);
+
+    // Every state stays on the discrete `S³` sphere `|q| ≈ Q_R` and velocity stays tangent `v · q ≈ 0`.
+    for u in 0..g.len() {
+        let q = f1.q[u];
+        let v = f1.v[u];
+        let norm2 = q[0] as i64 * q[0] as i64
+            + q[1] as i64 * q[1] as i64
+            + q[2] as i64 * q[2] as i64
+            + q[3] as i64 * q[3] as i64;
+        let target = Q_R as i64 * Q_R as i64;
+        let rel_err = (norm2 - target).abs() as f64 / target as f64;
+        assert!(rel_err < 1e-3, "S³ norm drifted at vertex {u}: rel_err={rel_err}");
+
+        let dot = (q[0] as i64 * v[0] as i64
+            + q[1] as i64 * v[1] as i64
+            + q[2] as i64 * v[2] as i64
+            + q[3] as i64 * v[3] as i64)
+            .abs();
+        assert!(dot <= Q_R as i64 * 4, "velocity not tangent at vertex {u}: dot={dot}");
+    }
 }

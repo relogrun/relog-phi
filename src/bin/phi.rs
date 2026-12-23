@@ -8,7 +8,7 @@ use std::fs;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use relog_phi::experiments::{ExperimentConfig, exp_01_metric};
+use relog_phi::experiments::{ExperimentConfig, exp_01_metric, exp_02_waves};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -70,6 +70,41 @@ fn main() -> ExitCode {
                         .map(|&(_, v)| format!("{v:>8.4}"))
                         .unwrap_or_else(|| "     -  ".to_string());
                     println!("  r={rad:<2} | {sr:>8.1} | {fl}");
+                }
+                println!();
+            }
+            ExperimentConfig::Waves(wcfg) => {
+                let (_g, _f, _setup, r) = exp_02_waves::run(&wcfg);
+                let dt = t0.elapsed().as_secs_f64();
+                println!("=== {path} ({dt:.2}s) ===");
+                println!(
+                    "  mode={:?} nodes={} edges={} wave_ticks={}",
+                    r.mode, r.nodes, r.edges, r.wave_ticks
+                );
+                if r.mode == exp_02_waves::WaveMode::Pulse {
+                    println!(
+                        "  light_cone_leak={}  |  c = {:.3} hops/tick (R²={:.4})  |  arrival std/avg = {:.1}%  |  A ~ 1/r^{:.2} (R²={:.4})",
+                        r.max_outside_cone, r.wave_speed_c, r.speed_r2, r.arrival_aniso_pct, r.amp_decay_exp, r.amp_decay_r2
+                    );
+                    println!("  hop  | t_peak | A(r)/A(2)");
+                    println!("  -----+--------+----------");
+                    for &(rad, tp, ar) in &r.pulse_shells {
+                        println!("  r={rad:<2} | {tp:>6.2} | {ar:>8.4}");
+                    }
+                } else {
+                    println!(
+                        "  I_AB/(I_A+I_B): max={:.2}x (constructive)  min={:.2}x (destructive)  visibility={:.3}",
+                        r.max_constructive_ratio, r.min_destructive_ratio, r.fringe_visibility
+                    );
+                    println!("   Δr  |  I_AB  | I_A+I_B | ratio | pattern");
+                    println!("  -----+--------+---------+-------+-------------------------");
+                    for b in &r.screen_bins {
+                        let bar = "#".repeat((b.i_both * 24.0).round() as usize);
+                        println!(
+                            "  {:>+3}  | {:>6.3} |  {:>6.3} | {:>4.2}x | {}",
+                            b.delta_r, b.i_both, b.i_sum, b.ratio, bar
+                        );
+                    }
                 }
                 println!();
             }

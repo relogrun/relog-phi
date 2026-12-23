@@ -1,0 +1,27 @@
+{
+  "experiment": "waves",
+  "mode": "single_slit",
+  "seed": 42,
+  "target_nodes": 30000,
+  "wave_ticks": 180,
+  "source_period": 24,
+  "source_amp": 12000,
+  "slit_sep": 8,
+  "slit_half_width": 1,
+  "screen_dist": 7,
+  "source_dist": 4,
+  "graph": {
+    "seed_shape": "ball3d",
+    "max_rank": 2,
+    "top_splits": 3,
+    "spread_passes": 4,
+    "edge_flips": true,
+    "flip_passes": 4,
+    "mature_age": 7
+  },
+  "field": {
+    "stiffness_q": 2048,
+    "keep_bulk_q": 4096,
+    "keep_rim_q": 3200
+  }
+}
