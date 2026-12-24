@@ -9,6 +9,7 @@ Inside `src/core/`: zero spatial coordinates `(x, y, z)`, zero floating-point ty
 
 - `01_metric` (`configs/01_metric/`): growing `1D`, `2D`, `3D`, and `Hyperbolic` graph metrics from a 7-node seed (`src/core/graph.rs`).
 - `02_waves` (`configs/02_waves/`): pure-integer `S³` waves, causal light cone, and Feynman double-slit interference on the grown `D ≈ 3` graph (`src/core/field.rs`).
+- `03_gravity` (`configs/03_gravity/`): local field-to-graph feedback (`split_edge` / `merge_edge`), Shapiro arrival delay, wavefront lensing, and calm cooldown relaxation inside the same unified core.
 
 ## Run
 
@@ -25,4 +26,7 @@ cargo run --release -- configs/01_metric/3d.json
 cargo run --release -- configs/02_waves/double_slit.json
 cargo run --release -- configs/02_waves/single_slit.json
 cargo run --release -- configs/02_waves/pulse.json
+cargo run --release -- configs/03_gravity/shapiro.json
+cargo run --release -- configs/03_gravity/split_merge.json
+cargo run --release -- configs/03_gravity/control.json
 ```

@@ -8,7 +8,7 @@ use std::fs;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use relog_phi::experiments::{ExperimentConfig, exp_01_metric, exp_02_waves};
+use relog_phi::experiments::{ExperimentConfig, exp_01_metric, exp_02_waves, exp_03_gravity};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -105,6 +105,28 @@ fn main() -> ExitCode {
                             b.delta_r, b.i_both, b.i_sum, b.ratio, bar
                         );
                     }
+                }
+                println!();
+            }
+            ExperimentConfig::Gravity(gcfg) => {
+                let (_g, _f, _setup, r) = exp_03_gravity::run(&gcfg);
+                let dt = t0.elapsed().as_secs_f64();
+                println!("=== {path} ({dt:.2}s) ===");
+                println!(
+                    "  nodes: {} -> peak {} -> final {}  (splits={}, merges={})",
+                    r.initial_nodes, r.peak_nodes, r.final_nodes, r.splits_total, r.merges_total
+                );
+                println!(
+                    "  Shapiro delay: center Δt = {:+.2} ticks (norm {:+.2})  |  outer Δt = {:+.2} ticks  |  lensing bend = {:+.2} ticks",
+                    r.center_delay_dt, r.center_delay_norm_dt, r.outer_delay_dt, r.lensing_bend_dt
+                );
+                println!("   b  |  n  |  t_off |  t_on  |   Δt   | Δt_nrm |  amp  | Δhops");
+                println!("  ----+-----+--------+--------+--------+--------+-------+------");
+                for b in &r.impact_bins {
+                    println!(
+                        "  {:>2}  | {:>3} | {:>6.2} | {:>6.2} | {:>+6.2} | {:>+6.2} | {:>5.3} | {:>+5.2}",
+                        b.impact_b, b.count, b.t_off, b.t_on, b.delta_t, b.delta_t_norm, b.amp_ratio, b.hop_on - b.hop_off
+                    );
                 }
                 println!();
             }

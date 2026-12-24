@@ -22,6 +22,21 @@ use crate::core::rng::Rng;
 /// Sentinel value for absent vertex references (`parent`, `child`).
 pub const NONE: usize = usize::MAX;
 
+/// Pure-index local topology rewrite emitted by `split_edge` / `merge_edge` (zero coordinates).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopoEvent {
+    /// Edge `(u, v)` was split by inserting new vertex `w` (`w == new_len - 1`).
+    Split { u: usize, v: usize, w: usize },
+    /// Edge `(keep_old, drop)` was collapsed: `drop` was removed via `swap_remove`
+    /// (moving `moved_last` into `drop` if `drop != moved_last`), leaving the merged vertex at `keep_new`.
+    Merge {
+        keep_old: usize,
+        drop: usize,
+        keep_new: usize,
+        moved_last: usize,
+    },
+}
+
 /// Minimal chord-free starting seed (always `7` vertices: `6` frontier + `1` solid center).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -775,5 +790,162 @@ impl Graph {
     /// Maximum vertex degree in the graph.
     pub fn max_degree(&self) -> usize {
         self.adj.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    /// Access the graph's deterministic pure-integer PRNG for isotropic local topology updates.
+    #[inline]
+    pub fn rng_mut(&mut self) -> &mut Rng {
+        &mut self.rng
+    }
+
+    /// Common neighbors of `u` and `v` (strictly 1-hop local).
+    pub fn common_neighbors(&self, u: usize, v: usize) -> Vec<usize> {
+        self.adj[u]
+            .iter()
+            .copied()
+            .filter(|&x| x != v && self.adj[v].contains(&x))
+            .collect()
+    }
+
+    /// Pure-integer local edge split: inserts a new vertex `w` between `(u, v)` and connects `w`
+    /// to `(u, v)` plus all shared 1-hop neighbors (increasing local graph hop density).
+    /// Zero coordinates, zero floats.
+    pub fn split_edge(&mut self, u: usize, v: usize, max_deg: usize) -> Option<TopoEvent> {
+        let n = self.adj.len();
+        if u == v || u >= n || v >= n || !self.has_edge(u, v) {
+            return None;
+        }
+        let common = self.common_neighbors(u, v);
+        if common.len() < 2 {
+            return None;
+        }
+        let attach: Vec<usize> = common
+            .into_iter()
+            .filter(|&c| self.adj[c].len() < max_deg)
+            .take(max_deg.saturating_sub(2))
+            .collect();
+        if attach.len() < 2 {
+            return None;
+        }
+        let gen_w = self.diag_gen[u].min(self.diag_gen[v]);
+        let w = self.push_vertex(self.ph[u], 0, 0, 0, NONE, gen_w);
+        // Mark `w` as interior (`child != NONE`) so it is not treated as an outer frontier rim node.
+        self.child[w] = u;
+        self.rem_edge(u, v);
+        self.add_edge(w, u);
+        self.add_edge(w, v);
+        if self.child[u] == v {
+            self.child[u] = w;
+        }
+        if self.child[v] == u {
+            self.child[v] = w;
+        }
+        if self.parent[u] == v {
+            self.parent[u] = w;
+        }
+        if self.parent[v] == u {
+            self.parent[v] = w;
+        }
+        for c in attach {
+            self.add_edge(w, c);
+        }
+        Some(TopoEvent::Split { u, v, w })
+    }
+
+    /// Pure-integer local edge collapse: folds vertex `v` into neighbor `u` when they share
+    /// at least 3 common neighbors (preserving local graph connectivity without holes)
+    /// and neither vertex is pinned. Compacts indices via `swap_remove(v)`.
+    pub fn merge_edge(
+        &mut self,
+        u: usize,
+        v: usize,
+        max_deg: usize,
+        pinned: Option<&[bool]>,
+    ) -> Option<TopoEvent> {
+        let n = self.adj.len();
+        if u == v || u >= n || v >= n || !self.has_edge(u, v) {
+            return None;
+        }
+        if let Some(pin) = pinned {
+            if pin.get(u).copied().unwrap_or(false) || pin.get(v).copied().unwrap_or(false) {
+                return None;
+            }
+        }
+        let common = self.common_neighbors(u, v);
+        if common.len() < 3 {
+            return None;
+        }
+        // Folding `v` into `u` reduces every shared neighbor's degree by 1: never create `deg <= 2`.
+        if common.iter().any(|&c| self.adj[c].len() <= 3) {
+            return None;
+        }
+        // Check resulting degree of `u` (union of `N(u)` and `N(v)` excluding `u`, `v`).
+        let extra = self.adj[v]
+            .iter()
+            .filter(|&&x| x != u && !self.adj[u].contains(&x))
+            .count();
+        let merged_deg = self.adj[u].len().saturating_sub(1) + extra;
+        if merged_deg < 4 || merged_deg > max_deg {
+            return None;
+        }
+
+        // Rewire all neighbors of `v` onto `u`, updating `parent`/`child` links, then isolate `v`.
+        let v_nbrs = self.adj[v].clone();
+        for &x in &v_nbrs {
+            self.rem_edge(v, x);
+            if x != u {
+                self.add_edge(u, x);
+                if self.parent[x] == v {
+                    self.parent[x] = u;
+                }
+                if self.child[x] == v {
+                    self.child[x] = u;
+                }
+            } else {
+                if self.parent[u] == v {
+                    self.parent[u] = NONE;
+                }
+                if self.child[u] == v {
+                    self.child[u] = NONE;
+                }
+            }
+        }
+
+        let last = n - 1;
+        let keep_new = if u == last { v } else { u };
+        if v != last {
+            let last_nbrs = self.adj[last].clone();
+            for &y in &last_nbrs {
+                for slot in &mut self.adj[y] {
+                    if *slot == last {
+                        *slot = v;
+                    }
+                }
+            }
+            for &y in &last_nbrs {
+                if self.parent[y] == last {
+                    self.parent[y] = v;
+                }
+                if self.child[y] == last {
+                    self.child[y] = v;
+                }
+            }
+        }
+
+        self.adj.swap_remove(v);
+        self.ph.swap_remove(v);
+        self.rank.swap_remove(v);
+        self.age.swap_remove(v);
+        self.split_cnt.swap_remove(v);
+        self.child.swap_remove(v);
+        self.parent.swap_remove(v);
+        self.diag_gen.swap_remove(v);
+
+        Some(TopoEvent::Merge {
+            keep_old: u,
+            drop: v,
+            keep_new,
+            moved_last: last,
+        })
     }
 }

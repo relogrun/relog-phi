@@ -264,6 +264,7 @@ fn audit_barrier_seal_superposition_and_dispersion() {
         "[audit 3: delta_r open vs full BFS] mismatches = {dr_mismatch}/{} (max_diff = {max_dr_diff})",
         setup.screen_nodes.len()
     );
+    assert_eq!(dr_mismatch, 0, "open-path Δr diverged from full-graph BFS on screen");
 
     // 4. Wave-equation dispersion check: `c` should scale as `sqrt(stiffness_q)`.
     let mut speeds = Vec::new();

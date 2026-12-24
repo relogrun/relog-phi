@@ -618,7 +618,7 @@ pub fn run(cfg: &WaveConfig) -> (Graph, Field, WaveSetup, WaveReport) {
                         peak_a[u] = a;
                         peak_t[u] = t;
                     }
-                    let e = field.node_energy(u);
+                    let e = field.node_energy(&graph, u);
                     if e > peak_e[u] {
                         peak_e[u] = e;
                     }

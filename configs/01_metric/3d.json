@@ -4,6 +4,7 @@
   "target_nodes": 12000,
   "max_ticks": 600,
   "graph": {
+    "seed_shape": "ball3d",
     "max_rank": 2,
     "top_splits": 3,
     "spread_passes": 4,

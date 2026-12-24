@@ -1,4 +1,4 @@
-//! Experiment plugins (`v0.2.0`).
+//! Experiment plugins (`v0.3.0`).
 //!
 //! Each experiment prepares initial conditions for the shared core engine,
 //! runs it, and measures observables strictly from the relational graph.
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod exp_01_metric;
 pub mod exp_02_waves;
+pub mod exp_03_gravity;
 
 /// Top-level JSON configuration format shared across CLI, tests, and future layers.
 ///
@@ -16,6 +17,7 @@ pub mod exp_02_waves;
 pub enum ExperimentConfig {
     Metric(exp_01_metric::MetricConfig),
     Waves(exp_02_waves::WaveConfig),
+    Gravity(exp_03_gravity::GravityConfig),
 }
 
 impl ExperimentConfig {
@@ -24,6 +26,7 @@ impl ExperimentConfig {
         match self {
             ExperimentConfig::Metric(cfg) => cfg.validate(),
             ExperimentConfig::Waves(cfg) => cfg.validate(),
+            ExperimentConfig::Gravity(cfg) => cfg.validate(),
         }
     }
 }

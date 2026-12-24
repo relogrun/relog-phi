@@ -1,0 +1,38 @@
+{
+  "experiment": "gravity",
+  "seed": 42,
+  "target_nodes": 20000,
+  "mass_radius": 2,
+  "mass_amp": 50000,
+  "mass_period": 20,
+  "warmup_ticks": 96,
+  "probe_ticks": 56,
+  "probe_amp": 350,
+  "source_dist": 5,
+  "screen_dist": 5,
+  "cool_ticks": 0,
+  "graph": {
+    "seed_shape": "ball3d",
+    "max_rank": 2,
+    "top_splits": 3,
+    "spread_passes": 4,
+    "edge_flips": true,
+    "flip_passes": 4,
+    "mature_age": 7
+  },
+  "field": {
+    "stiffness_q": 2048,
+    "keep_bulk_q": 4096,
+    "keep_rim_q": 3200
+  },
+  "topo": {
+    "allow_split": false,
+    "allow_merge": false,
+    "split_th": 640,
+    "merge_th": 10,
+    "split_cap": 48,
+    "merge_cap": 64,
+    "max_deg": 26,
+    "max_nodes": 28000
+  }
+}
