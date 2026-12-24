@@ -501,8 +501,9 @@ fn run_single(
         }
     }
 
-    // 3. Optional cooldown phase (mass drive OFF, exact same lossless bulk config — energy
-    //    radiates naturally into the outer absorbing rim sponge while calm over-dense edges heal).
+    // 3. Optional cooldown phase (mass drive OFF, exact same configured `field.keep_bulk_q`
+    //    with zero hidden damping overrides — energy radiates into the outer sponge / gentle
+    //    configured dissipation while calm redundant edges collapse back via `merge_edge`).
     for _ in 0..cfg.cool_ticks {
         let evs = field.step_coupled(&mut graph, topo, Some(&setup.pinned));
         for &ev in &evs {

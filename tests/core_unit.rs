@@ -350,3 +350,113 @@ fn split_and_merge_preserve_graph_and_field_integrity() {
     }
     assert_eq!(seen, g.len(), "graph disconnected after splits/merges: {seen}/{}", g.len());
 }
+
+#[test]
+fn hamiltonian_energy_balance_across_split_and_merge() {
+    use relog_phi::core::field::TopoConfig;
+
+    let mut g = Graph::new(GraphConfig::flat_3d(), 42);
+    g.grow_to(1_500, 200);
+    let fcfg = FieldConfig {
+        stiffness_q: 2048,
+        keep_bulk_q: 4096,
+        keep_rim_q: 4096,
+    };
+    let mut f = Field::new(&g, fcfg);
+    f.kick_velocity(6, 10_000);
+    for &nb in &g.adj[6] {
+        f.kick_velocity(nb, 5_000);
+    }
+    f.step(&g);
+    f.step(&g);
+
+    // 1. In a calm region (zero field gradient & zero velocity), splitting and merging back
+    //    must preserve the discrete Hamiltonian with strictly zero drift (`ΔH == 0`).
+    let d6 = relog_phi::experiments::exp_01_metric::bfs_dist(&g.adj, 6);
+    let mut tested_calm = false;
+    for u in 0..g.len() {
+        if d6[u] >= 5 && d6[u] < usize::MAX {
+            if let Some(&v) = g.adj[u]
+                .iter()
+                .find(|&&x| d6[x] >= 5 && g.common_neighbors(u, x).len() >= 3)
+            {
+                let h0 = f.total_energy(&g);
+                if let Some(ev_s) = g.split_edge(u, v, 26) {
+                    f.apply_topo_event(ev_s);
+                    let h1 = f.total_energy(&g);
+                    let w = g.len() - 1;
+                    let ev_m = g.merge_edge(u, w, 26, None).expect("merge back calm split");
+                    f.apply_topo_event(ev_m);
+                    let h2 = f.total_energy(&g);
+                    assert_eq!(h1, h0, "calm split changed Hamiltonian: {h0} -> {h1}");
+                    assert_eq!(h2, h1, "calm merge changed Hamiltonian: {h1} -> {h2}");
+                    tested_calm = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(tested_calm, "failed to find calm edge for exact ΔH = 0 check");
+
+    // 2. Measure and bound ΔH across excited local `split_edge` rewrites (midpoint interpolation
+    //    adds `deg(w)` + new edges to shared neighbors, so `ΔH` is explicitly positive and finite;
+    //    measuring it keeps topological work transparent rather than hidden).
+    let h_before_exc = f.total_energy(&g);
+    let nbrs: Vec<usize> = g.adj[6].iter().copied().take(4).collect();
+    let mut excited_splits = 0usize;
+    for nb in nbrs {
+        if let Some(ev) = g.split_edge(6, nb, 26) {
+            f.apply_topo_event(ev);
+            excited_splits += 1;
+        }
+    }
+    let h_after_exc = f.total_energy(&g);
+    let dh_exc = h_after_exc - h_before_exc;
+    println!(
+        "[topo energy balance] calm dH=0; excited splits={excited_splits}: H {h_before_exc} -> {h_after_exc} (dH={dh_exc:+}, {:+.2}%)",
+        dh_exc as f64 / h_before_exc.max(1) as f64 * 100.0
+    );
+    assert!(excited_splits >= 3);
+    assert!(
+        h_after_exc > 0 && h_after_exc < h_before_exc * 2,
+        "excited splits caused unphysical Hamiltonian blowup: {h_before_exc} -> {h_after_exc}"
+    );
+
+    // 3. Calm-graph stability check for dimension-independent `extra <= 1` merge rule:
+    //    a completely calm grown graph must remain intact (`>= 99%` nodes preserved).
+    let mut g_calm = Graph::new(GraphConfig::flat_3d(), 42);
+    g_calm.grow_to(1_500, 200);
+    let n0 = g_calm.len();
+    let deg2_0 = g_calm.deg_le_2_count();
+    let mut f_calm = Field::new(&g_calm, FieldConfig::default());
+    let rim = g_calm.rim_mask();
+    f_calm.sponge = rim;
+    let merge_only = TopoConfig {
+        allow_split: false,
+        allow_merge: true,
+        split_th: 640,
+        merge_th: 10,
+        split_cap: 0,
+        merge_cap: 64,
+        max_deg: 26,
+        max_nodes: 2_000,
+    };
+    let mut total_calm_merges = 0usize;
+    for _ in 0..40 {
+        total_calm_merges += f_calm.step_coupled(&mut g_calm, &merge_only, None).len();
+    }
+    println!(
+        "[calm merge stability] nodes {n0} -> {} (merges={total_calm_merges})",
+        g_calm.len()
+    );
+    assert!(
+        g_calm.len() * 100 >= n0 * 99,
+        "calm merge rule eroded background graph: {n0} -> {}",
+        g_calm.len()
+    );
+    assert!(
+        g_calm.deg_le_2_count() <= deg2_0,
+        "calm merge created deg<=2 vertices: {} > {deg2_0}",
+        g_calm.deg_le_2_count()
+    );
+}

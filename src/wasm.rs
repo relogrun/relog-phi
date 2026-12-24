@@ -1,4 +1,4 @@
-//! Minimal zero-dependency `wasm32` FFI bridge for `relog-phi v0.3.0`.
+//! Minimal zero-dependency `wasm32` FFI bridge for `relog-phi v0.3.1`.
 //!
 //! IMPORTANT: All 3D coordinates (`pos`) in this module exist STRICTLY for visual
 //! projection on screen. They are NEVER read by `src/core/graph.rs` or `src/core/field.rs`,

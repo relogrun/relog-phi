@@ -536,7 +536,12 @@ impl Field {
         }
     }
 
-    /// Local check whether edge `(u, v)` is calm and locally over-dense enough for `merge_edge`.
+    /// Local check whether edge `(u, v)` is calm and topologically redundant for `merge_edge`.
+    ///
+    /// Dimension-independent topological criterion (zero hardcoded degree constants):
+    /// folding the lower-degree endpoint `drop` into `keep` brings at most `1` external neighbor
+    /// not already adjacent to `keep` (`extra <= 1`, i.e. `merged_deg <= deg(keep)` — the exact
+    /// local topological inverse of `split_edge`).
     #[inline]
     fn is_merge_eligible(&self, graph: &Graph, u: usize, v: usize, topo: &TopoConfig) -> bool {
         let n = graph.len().min(self.q.len());
@@ -549,9 +554,16 @@ impl Field {
         if !graph.has_edge(u, v) || self.edge_tension(u, v) > topo.merge_th {
             return false;
         }
-        let du = graph.adj[u].len();
-        let dv = graph.adj[v].len();
-        if !(du + dv >= 36 || (du.max(dv) >= 19 && du.min(dv) <= 11)) {
+        let (keep, drop) = if graph.adj[u].len() >= graph.adj[v].len() {
+            (u, v)
+        } else {
+            (v, u)
+        };
+        let extra = graph.adj[drop]
+            .iter()
+            .filter(|&&x| x != keep && !graph.adj[keep].contains(&x))
+            .count();
+        if extra > 1 {
             return false;
         }
         let vu = self.v[u];

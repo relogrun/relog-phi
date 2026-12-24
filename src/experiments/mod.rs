@@ -1,4 +1,4 @@
-//! Experiment plugins (`v0.3.0`).
+//! Experiment plugins (`v0.3.1`).
 //!
 //! Each experiment prepares initial conditions for the shared core engine,
 //! runs it, and measures observables strictly from the relational graph.

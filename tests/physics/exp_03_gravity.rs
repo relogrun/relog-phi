@@ -185,13 +185,31 @@ fn gravity_controls_zero_mass_mass_scaling_and_split_merge_relaxation() {
 
     // 4. Living `split + merge` with explicit gentle bulk dissipation (`keep_bulk_q = 4048` in config,
     //    zero hidden overrides) and post-probe cooldown: splits during active mass -> Shapiro delay,
-    //    then relaxes calm over-dense edges back via `merge_edge` (`final + 150 < peak`, zero new deg<=2).
+    //    then relaxes calm redundant edges back via dimension-independent `extra <= 1` `merge_edge`
+    //    (`final + 100 < peak`, zero new deg<=2). Also verify zero-mass background stays intact.
     let mut sm_cfg = base_gravity_cfg(42);
     sm_cfg.field.keep_bulk_q = 4048;
     sm_cfg.topo.allow_merge = true;
     sm_cfg.topo.merge_th = 10;
     sm_cfg.topo.merge_cap = 64;
     sm_cfg.cool_ticks = 260;
+
+    let mut sm_calm_cfg = sm_cfg.clone();
+    sm_calm_cfg.mass_amp = 0;
+    let (_, _, _, rsm_calm) = exp_03_gravity::run(&sm_calm_cfg);
+    println!(
+        "[gravity split+merge calm control] nodes={} -> {} (merges={}) center_dt={:+.2} outer_dt={:+.2}",
+        rsm_calm.initial_nodes, rsm_calm.final_nodes, rsm_calm.merges_total, rsm_calm.center_delay_dt, rsm_calm.outer_delay_dt
+    );
+    assert_eq!(rsm_calm.splits_total, 0);
+    assert!(
+        rsm_calm.merges_total <= 20,
+        "calm merge rule eroded zero-mass background: merges={}",
+        rsm_calm.merges_total
+    );
+    assert!(rsm_calm.center_delay_dt.abs() < 0.05);
+    assert!(rsm_calm.outer_delay_dt.abs() < 0.05);
+
     let (gsm, fsm, _ssm, rsm) = exp_03_gravity::run(&sm_cfg);
     println!(
         "[gravity split+merge] nodes={} -> peak {} -> final {} (splits={}, merges={}) center_dt={:+.2} bend={:+.2}",
@@ -200,7 +218,7 @@ fn gravity_controls_zero_mass_mass_scaling_and_split_merge_relaxation() {
     assert!(rsm.center_delay_dt >= 0.7, "split+merge Shapiro delay too small: {:+.2}", rsm.center_delay_dt);
     assert!(rsm.outer_delay_dt.abs() < 0.25, "split+merge corrupted calm outer graph: {:+.2}", rsm.outer_delay_dt);
     assert!(rsm.lensing_bend_dt >= 0.65, "split+merge lensing bend too small: {:+.2}", rsm.lensing_bend_dt);
-    assert!(rsm.merges_total >= 400, "expected cooldown merges >= 400 (keep_bulk_q=4048), got {}", rsm.merges_total);
+    assert!(rsm.merges_total >= 350, "expected cooldown merges >= 350 (keep_bulk_q=4048), got {}", rsm.merges_total);
     assert!(
         rsm.final_nodes + 100 < rsm.peak_nodes,
         "expected substantial cooldown relaxation: final={} vs peak={}",
