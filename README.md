@@ -1,6 +1,7 @@
 # relog-phi
 
 Pure-integer, coordinate-free relational graph automaton in Rust and WebAssembly.
+
 Live browser simulator: [phi.relog.run/sim](https://phi.relog.run/sim/).
 
 Inside `src/core/`: zero spatial coordinates `(x, y, z)`, zero floating-point types (`f32`/`f64`), zero global shell counters.
