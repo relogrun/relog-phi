@@ -161,7 +161,8 @@ fn run_02_slits(seeds: &[u32]) -> String {
 
     let n_s = seeds.len() as f64;
     eprintln!(
-        "[phi_charts:02_slits] 5-seed mean: max={:.3}x min={:.3}x vis={:.3} in {:.2}s",
+        "[phi_charts:02_slits] {}-seed mean: max={:.3}x min={:.3}x vis={:.3} in {:.2}s",
+        seeds.len(),
         max_sum / n_s,
         min_sum / n_s,
         vis_sum / n_s,

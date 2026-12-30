@@ -230,7 +230,7 @@ inline int64_t s128_div_round_pow12(s128 a) {
     uint64_t nl = u.lo + 2048ULL;
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 52) | (nl >> 12);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_pow16(s128 a) {
@@ -239,7 +239,7 @@ inline int64_t s128_div_round_pow16(s128 a) {
     uint64_t nl = u.lo + 32768ULL;
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 48) | (nl >> 16);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_pow18(s128 a) {
@@ -248,7 +248,7 @@ inline int64_t s128_div_round_pow18(s128 a) {
     uint64_t nl = u.lo + (1ULL << 17);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 46) | (nl >> 18);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_pow24(s128 a) {
@@ -257,7 +257,7 @@ inline int64_t s128_div_round_pow24(s128 a) {
     uint64_t nl = u.lo + (1ULL << 23);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 40) | (nl >> 24);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_pow48(s128 a) {
@@ -266,7 +266,7 @@ inline int64_t s128_div_round_pow48(s128 a) {
     uint64_t nl = u.lo + (1ULL << 47);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 16) | (nl >> 48);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_3_pow51(s128 a) {
@@ -275,21 +275,21 @@ inline int64_t s128_div_round_3_pow51(s128 a) {
     uint64_t nl = u.lo + (3ULL << 50);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = ((nh << 13) | (nl >> 51)) / 3ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_3_pow69(s128 a) {
     bool neg = ((int64_t)a.hi) < 0;
     s128 u = neg ? s128_neg(a) : a;
     uint64_t q = (u.hi + 48ULL) / 96ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline int64_t s128_div_round_3_pow79(s128 a) {
     bool neg = ((int64_t)a.hi) < 0;
     s128 u = neg ? s128_neg(a) : a;
     uint64_t q = (u.hi + 49152ULL) / 98304ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline bool vec4_eq(thread const int64_t a[4], thread const int64_t b[4]) {
@@ -373,7 +373,7 @@ inline int64_t mul_div_round_i128(int64_t a, int64_t b, uint64_t den) {
             }
         }
     }
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 inline bool int4_eq(int4 a, int4 b) {
@@ -1299,6 +1299,7 @@ static PhiMetalContext *get_shared_ctx(void) {
             PhiMetalContext *c = [PhiMetalContext new];
             c.device = dev;
             c.queue = [dev newCommandQueue];
+            if (!c.queue) return;
             c.psoTraces = psoT;
             c.psoHolds = psoH;
             ctx = c;
@@ -1327,17 +1328,23 @@ size_t phi_gpu_backend_name(char *buf, size_t cap) {
 
 size_t phi_gpu_device_name(char *buf, size_t cap) {
     if (!buf || cap == 0) return 0;
-    PhiMetalContext *ctx = get_shared_ctx();
-    if (!ctx) {
-        buf[0] = '\0';
-        return 0;
+    @autoreleasepool {
+        PhiMetalContext *ctx = get_shared_ctx();
+        if (!ctx) {
+            buf[0] = '\0';
+            return 0;
+        }
+        const char *name = [[ctx.device name] UTF8String];
+        if (!name) {
+            buf[0] = '\0';
+            return 0;
+        }
+        size_t len = strlen(name);
+        if (len >= cap) len = cap - 1;
+        memcpy(buf, name, len);
+        buf[len] = '\0';
+        return len;
     }
-    const char *name = [[ctx.device name] UTF8String];
-    size_t len = strlen(name);
-    if (len >= cap) len = cap - 1;
-    memcpy(buf, name, len);
-    buf[len] = '\0';
-    return len;
 }
 
 static id<MTLBuffer> make_shared_buf(id<MTLDevice> dev, const void *src, size_t bytes) {
@@ -1532,9 +1539,14 @@ int32_t phi_gpu_session_step(
         PhiMetalSession *s = (__bridge PhiMetalSession *)handle;
         uint32_t n = s.nTraces;
         uint32_t np = s.nPairs;
-        bool use_em = s.hasEm && ((params->axis_mask & (1u << 5)) != 0u);
-        bool use_el = s.hasElectron && ((params->axis_mask & (1u << 6)) != 0u);
-        bool use_iso = s.hasIsospin && ((params->axis_mask & (1u << 8)) != 0u);
+        if (params->n_traces != n || params->n_pairs != np) return -1;
+        PhiGpuParams p = *params;
+        if (!s.hasEm) p.axis_mask &= ~(1u << 5);
+        if (!s.hasElectron) p.axis_mask &= ~(1u << 6);
+        if (!s.hasIsospin) p.axis_mask &= ~(1u << 8);
+        bool use_em = s.hasEm && ((p.axis_mask & (1u << 5)) != 0u);
+        bool use_el = s.hasElectron && ((p.axis_mask & (1u << 6)) != 0u);
+        bool use_iso = s.hasIsospin && ((p.axis_mask & (1u << 8)) != 0u);
         size_t q_bytes = (size_t)n * 4 * sizeof(int32_t);
         size_t phi_bytes = (size_t)n * sizeof(int32_t);
         size_t h_bytes = (size_t)np * sizeof(int64_t);
@@ -1545,8 +1557,9 @@ int32_t phi_gpu_session_step(
         id<MTLBuffer> iso_ring[3] = {s.iso0, s.iso1, s.iso2};
         id<MTLBuffer> h_ring[3] = {s.h0, s.h1, s.h2};
 
-        bool trace_dyn = ((params->axis_mask & ((1u << 0) | (1u << 3) | (1u << 5) | (1u << 6) | (1u << 8) | (1u << 9))) != 0u);
+        bool trace_dyn = ((p.axis_mask & ((1u << 0) | (1u << 3) | (1u << 5) | (1u << 6) | (1u << 8) | (1u << 9))) != 0u);
         if (upload_state != 0) {
+            if (!flags_in) return -1;
             s.ringPrev = 0;
             s.ringCur = 1;
             if (trace_dyn && q_cur_io && q_prev_io) {
@@ -1566,7 +1579,7 @@ int32_t phi_gpu_session_step(
                 memcpy([iso_ring[1] contents], iso_cur_io, phi_bytes);
             }
             memcpy([s.bFlags contents], flags_in, (size_t)n * sizeof(uint32_t));
-            if (use_em && np > 0) {
+            if (use_em && np > 0 && h_cur_io && h_prev_io) {
                 memcpy([h_ring[0] contents], h_prev_io, h_bytes);
                 memcpy([h_ring[1] contents], h_cur_io, h_bytes);
             }
@@ -1590,7 +1603,7 @@ int32_t phi_gpu_session_step(
             return 0;
         } else if (!use_em) {
             [enc setComputePipelineState:ctx.psoTraces];
-            [enc setBytes:params length:sizeof(PhiGpuParams) atIndex:0];
+            [enc setBytes:&p length:sizeof(PhiGpuParams) atIndex:0];
             [enc setBuffer:s.bFlags offset:0 atIndex:4];
             [enc setBuffer:s.bDeg offset:0 atIndex:5];
             [enc setBuffer:s.bPoff offset:0 atIndex:6];
@@ -1628,7 +1641,7 @@ int32_t phi_gpu_session_step(
                 uint32_t i_next = 3u - i_prev - i_cur;
 
                 [enc setComputePipelineState:ctx.psoTraces];
-                [enc setBytes:params length:sizeof(PhiGpuParams) atIndex:0];
+                [enc setBytes:&p length:sizeof(PhiGpuParams) atIndex:0];
                 [enc setBuffer:q_ring[i_cur] offset:0 atIndex:1];
                 [enc setBuffer:q_ring[i_prev] offset:0 atIndex:2];
                 [enc setBuffer:q_ring[i_next] offset:0 atIndex:3];
@@ -1658,7 +1671,7 @@ int32_t phi_gpu_session_step(
                     // Barrier ensures `hold_div` written by `phi_step_traces` is visible to `phi_step_holds`.
                     [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                     [enc setComputePipelineState:ctx.psoHolds];
-                    [enc setBytes:params length:sizeof(PhiGpuParams) atIndex:0];
+                    [enc setBytes:&p length:sizeof(PhiGpuParams) atIndex:0];
                     [enc setBuffer:q_ring[i_cur] offset:0 atIndex:1];
                     [enc setBuffer:s.bFlags offset:0 atIndex:2];
                     [enc setBuffer:s.bPuv offset:0 atIndex:3];
@@ -1711,7 +1724,7 @@ int32_t phi_gpu_session_step(
                 memcpy(iso_prev_io, [iso_ring[i_prev] contents], phi_bytes);
                 memcpy(iso_cur_io, [iso_ring[i_cur] contents], phi_bytes);
             }
-            if (use_em && np > 0) {
+            if (use_em && np > 0 && h_cur_io && h_prev_io) {
                 memcpy(h_prev_io, [h_ring[i_prev] contents], h_bytes);
                 memcpy(h_cur_io, [h_ring[i_cur] contents], h_bytes);
             }

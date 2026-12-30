@@ -150,7 +150,7 @@ __device__ __forceinline__ int64_t s128_div_round_pow12(s128 a) {
     uint64_t nl = u.lo + 2048ULL;
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 52) | (nl >> 12);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_pow16(s128 a) {
@@ -159,7 +159,7 @@ __device__ __forceinline__ int64_t s128_div_round_pow16(s128 a) {
     uint64_t nl = u.lo + 32768ULL;
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 48) | (nl >> 16);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_pow18(s128 a) {
@@ -168,7 +168,7 @@ __device__ __forceinline__ int64_t s128_div_round_pow18(s128 a) {
     uint64_t nl = u.lo + (1ULL << 17);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 46) | (nl >> 18);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_pow24(s128 a) {
@@ -177,7 +177,7 @@ __device__ __forceinline__ int64_t s128_div_round_pow24(s128 a) {
     uint64_t nl = u.lo + (1ULL << 23);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 40) | (nl >> 24);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_pow48(s128 a) {
@@ -186,7 +186,7 @@ __device__ __forceinline__ int64_t s128_div_round_pow48(s128 a) {
     uint64_t nl = u.lo + (1ULL << 47);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = (nh << 16) | (nl >> 48);
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_3_pow51(s128 a) {
@@ -195,21 +195,21 @@ __device__ __forceinline__ int64_t s128_div_round_3_pow51(s128 a) {
     uint64_t nl = u.lo + (3ULL << 50);
     uint64_t nh = u.hi + (nl < u.lo ? 1ULL : 0ULL);
     uint64_t q = ((nh << 13) | (nl >> 51)) / 3ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_3_pow69(s128 a) {
     bool neg = ((int64_t)a.hi) < 0;
     s128 u = neg ? s128_neg(a) : a;
     uint64_t q = (u.hi + 48ULL) / 96ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ int64_t s128_div_round_3_pow79(s128 a) {
     bool neg = ((int64_t)a.hi) < 0;
     s128 u = neg ? s128_neg(a) : a;
     uint64_t q = (u.hi + 49152ULL) / 98304ULL;
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ bool vec4_eq(const int64_t a[4], const int64_t b[4]) {
@@ -297,7 +297,7 @@ __device__ __forceinline__ int64_t mul_div_round_i128(int64_t a, int64_t b, uint
             }
         }
     }
-    return neg ? -(int64_t)q : (int64_t)q;
+    return neg ? (int64_t)(0ULL - q) : (int64_t)q;
 }
 
 __device__ __forceinline__ bool int4_eq(int4 a, int4 b) {
@@ -1461,6 +1461,10 @@ int32_t phi_gpu_session_step(
     PhiGpuParams p = *params;
     uint32_t n = s->n_traces;
     uint32_t np = s->n_pairs;
+    if (p.n_traces != n || p.n_pairs != np) return -1;
+    if (!s->has_em) p.axis_mask &= ~AX_EM;
+    if (!s->has_electron) p.axis_mask &= ~AX_ELECTRON;
+    if (!s->has_isospin) p.axis_mask &= ~AX_ISOSPIN;
     bool use_em = s->has_em && ((p.axis_mask & AX_EM) != 0u);
     bool use_el = s->has_electron && ((p.axis_mask & AX_ELECTRON) != 0u);
     bool use_iso = s->has_isospin && ((p.axis_mask & AX_ISOSPIN) != 0u);
@@ -1468,39 +1472,40 @@ int32_t phi_gpu_session_step(
 
     bool trace_dyn = ((p.axis_mask & (AX_E2 | AX_V4 | AX_EM | AX_ELECTRON | AX_ISOSPIN | AX_WEAK)) != 0u);
     if (upload_state != 0) {
+        if (!flags_in) return -1;
         s->ring_prev = 0;
         s->ring_cur = 1;
         if (trace_dyn && q_cur_io && q_prev_io) {
             err = cudaMemcpyAsync(s->q_ring[0], q_prev_io, (size_t)n * sizeof(int4), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
             err = cudaMemcpyAsync(s->q_ring[1], q_cur_io, (size_t)n * sizeof(int4), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
         }
         if (use_el && qe_cur_io && qe_prev_io) {
             err = cudaMemcpyAsync(s->qe_ring[0], qe_prev_io, (size_t)n * sizeof(int4), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
             err = cudaMemcpyAsync(s->qe_ring[1], qe_cur_io, (size_t)n * sizeof(int4), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
         }
         if (use_em && phi_cur_io && phi_prev_io) {
             err = cudaMemcpyAsync(s->phi_ring[0], phi_prev_io, (size_t)n * sizeof(int32_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
             err = cudaMemcpyAsync(s->phi_ring[1], phi_cur_io, (size_t)n * sizeof(int32_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
         }
         if (use_iso && iso_cur_io && iso_prev_io) {
             err = cudaMemcpyAsync(s->iso_ring[0], iso_prev_io, (size_t)n * sizeof(int32_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
             err = cudaMemcpyAsync(s->iso_ring[1], iso_cur_io, (size_t)n * sizeof(int32_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
         }
         err = cudaMemcpyAsync(s->d_flags, flags_in, (size_t)n * sizeof(uint32_t), cudaMemcpyHostToDevice, s->stream);
-        if (err != cudaSuccess) return -3;
-        if (use_em && np > 0) {
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
+        if (use_em && np > 0 && h_cur_io && h_prev_io) {
             err = cudaMemcpyAsync(s->h_ring[0], h_prev_io, (size_t)np * sizeof(int64_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
             err = cudaMemcpyAsync(s->h_ring[1], h_cur_io, (size_t)np * sizeof(int64_t), cudaMemcpyHostToDevice, s->stream);
-            if (err != cudaSuccess) return -3;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -3; }
         }
     }
 
@@ -1547,33 +1552,33 @@ int32_t phi_gpu_session_step(
     if (download_state != 0) {
         if (trace_dyn && q_cur_io && q_prev_io) {
             err = cudaMemcpyAsync(q_prev_io, s->q_ring[i_prev], (size_t)n * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
             err = cudaMemcpyAsync(q_cur_io, s->q_ring[i_cur], (size_t)n * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
         }
         if (use_el && qe_cur_io && qe_prev_io) {
             err = cudaMemcpyAsync(qe_prev_io, s->qe_ring[i_prev], (size_t)n * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
             err = cudaMemcpyAsync(qe_cur_io, s->qe_ring[i_cur], (size_t)n * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
         }
         if (use_em && phi_cur_io && phi_prev_io) {
             err = cudaMemcpyAsync(phi_prev_io, s->phi_ring[i_prev], (size_t)n * sizeof(int32_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
             err = cudaMemcpyAsync(phi_cur_io, s->phi_ring[i_cur], (size_t)n * sizeof(int32_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
         }
         if (use_iso && iso_cur_io && iso_prev_io) {
             err = cudaMemcpyAsync(iso_prev_io, s->iso_ring[i_prev], (size_t)n * sizeof(int32_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
             err = cudaMemcpyAsync(iso_cur_io, s->iso_ring[i_cur], (size_t)n * sizeof(int32_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
         }
-        if (use_em && np > 0) {
+        if (use_em && np > 0 && h_cur_io && h_prev_io) {
             err = cudaMemcpyAsync(h_prev_io, s->h_ring[i_prev], (size_t)np * sizeof(int64_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
             err = cudaMemcpyAsync(h_cur_io, s->h_ring[i_cur], (size_t)np * sizeof(int64_t), cudaMemcpyDeviceToHost, s->stream);
-            if (err != cudaSuccess) return -4;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -4; }
         }
         err = cudaStreamSynchronize(s->stream);
         if (err != cudaSuccess) {
@@ -1656,7 +1661,7 @@ extern "C" int32_t phi_gpu_session_read_subset(
             s->wt_cap = n_watch_traces;
         }
         err = cudaMemcpyAsync(s->d_wt_ids, trace_ids, (size_t)n_watch_traces * sizeof(uint32_t), cudaMemcpyHostToDevice, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         uint32_t grid = (n_watch_traces + block - 1) / block;
         phi_gather_q_subset_kernel<<<grid, block, 0, s->stream>>>(
             n_watch_traces, s->n_traces, s->d_wt_ids,
@@ -1664,11 +1669,11 @@ extern "C" int32_t phi_gpu_session_read_subset(
             s->d_wt_qcur, s->d_wt_qprev
         );
         err = cudaGetLastError();
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         err = cudaMemcpyAsync(q_cur_out, s->d_wt_qcur, (size_t)n_watch_traces * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         err = cudaMemcpyAsync(q_prev_out, s->d_wt_qprev, (size_t)n_watch_traces * sizeof(int4), cudaMemcpyDeviceToHost, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
     }
 
     if (read_h != 0 && s->has_em && n_watch_pairs > 0 && pair_ids && h_cur_out && h_prev_out) {
@@ -1679,15 +1684,15 @@ extern "C" int32_t phi_gpu_session_read_subset(
             s->d_wp_ids = nullptr; s->d_wp_hcur = nullptr; s->d_wp_hprev = nullptr;
             s->wp_cap = 0;
             err = cudaMalloc((void **)&s->d_wp_ids, (size_t)n_watch_pairs * sizeof(uint32_t));
-            if (err != cudaSuccess) return -6;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
             err = cudaMalloc((void **)&s->d_wp_hcur, (size_t)n_watch_pairs * sizeof(int64_t));
-            if (err != cudaSuccess) return -6;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
             err = cudaMalloc((void **)&s->d_wp_hprev, (size_t)n_watch_pairs * sizeof(int64_t));
-            if (err != cudaSuccess) return -6;
+            if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
             s->wp_cap = n_watch_pairs;
         }
         err = cudaMemcpyAsync(s->d_wp_ids, pair_ids, (size_t)n_watch_pairs * sizeof(uint32_t), cudaMemcpyHostToDevice, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         uint32_t grid = (n_watch_pairs + block - 1) / block;
         phi_gather_h_subset_kernel<<<grid, block, 0, s->stream>>>(
             n_watch_pairs, s->n_pairs, s->d_wp_ids,
@@ -1695,11 +1700,11 @@ extern "C" int32_t phi_gpu_session_read_subset(
             s->d_wp_hcur, s->d_wp_hprev
         );
         err = cudaGetLastError();
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         err = cudaMemcpyAsync(h_cur_out, s->d_wp_hcur, (size_t)n_watch_pairs * sizeof(int64_t), cudaMemcpyDeviceToHost, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
         err = cudaMemcpyAsync(h_prev_out, s->d_wp_hprev, (size_t)n_watch_pairs * sizeof(int64_t), cudaMemcpyDeviceToHost, s->stream);
-        if (err != cudaSuccess) return -6;
+        if (err != cudaSuccess) { cudaStreamSynchronize(s->stream); return -6; }
     }
 
     err = cudaStreamSynchronize(s->stream);

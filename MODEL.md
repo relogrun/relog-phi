@@ -44,17 +44,17 @@ All fractional couplings use the fixed-point integer scale `Q_SCALE = 4096` (`20
 | --- | --- | --- | --- |
 | `em_c2_q` | `AXIS_EM` | Unified EM wave stiffness `c²_em / 4096` (`φ` and `div A` use simplicial Hodge ratio `em_c2_q / 4` calibrated to `S³` mesh connectivity) | `128` (`06`), `256` (`11–12`), `320` (`08`), `512` (`09–10`) |
 | `em_damp_q` | `AXIS_EM` | Curvature/divergence retention damping (preserves 0-bit `div E = 0` on source-free transverse waves) | `0` (waves), `64` (`09–10`), `96` (`11C`), `160` (`08`) |
-| `em_g_q` | `AXIS_EM` | Minimal `U(1)` phase-transport current coupling `S³_p -> A_e` (mutually exclusive with `coul_g_q / coul_f_q`) | `0` (free light / `09–10`), `4` (`08`) |
-| `coul_damp_q` | `AXIS_EM` | Radiative damping of `φ` | `0` (`06`, `08`, `11–12`), `512` (`09–10`) |
-| `coul_m2_q` | `AXIS_EM` | IR Yukawa screening mass (anchors zero of `φ` on closed `S³` for `Q ≠ 0`) | `0` (`06`), `6` (`09–10`) |
-| `coul_g_q` | `AXIS_EM` | 4-ary topological 4-current `(ρ_Q, J_Q)` source gain -> `(φ, A_e)` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06C`, `08`, `11A/B`, `12`), `256` (`09–10`, `11C`), `512` (`exp_unified_em`), `4096–8192` (`06A/B`) |
-| `coul_f_q` | `AXIS_EM` | 4-ary variational Lorentz force `q(E + v × B) -> S³` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06C`, `08`, `11–12`), `1024` (`09–10`), `2048` (`06B`) |
+| `em_g_q` | `AXIS_EM` | Minimal `U(1)` phase-transport current coupling `S³_p -> A_e` (mutually exclusive with `coul_g_q / coul_f_q`) | `0` (`06A–C`, `09–11`, `12A–C`), `4` (`08`), `32–64` (`06D`, `12D`) |
+| `coul_damp_q` | `AXIS_EM` | Radiative damping of `φ` | `0` (`06C–D`, `08`, `11A/B`, `12`, `exp_unified_em`), `512` (`09–10`, `11C`), `640` (`06A`), `768` (`06B`) |
+| `coul_m2_q` | `AXIS_EM` | IR Yukawa screening mass (anchors zero of `φ` on closed `S³` for `Q ≠ 0`) | `0` (`06`, `exp_unified_em`), `6` (`09–10`, `11C`) |
+| `coul_g_q` | `AXIS_EM` | 4-ary topological 4-current `(ρ_Q, J_Q)` source gain -> `(φ, A_e)` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06C–D`, `08`, `11A/B`, `12`), `256` (`09–10`, `11C`), `512` (`exp_unified_em`), `4096–8192` (`06A/B`) |
+| `coul_f_q` | `AXIS_EM` | 4-ary variational Lorentz force `q(E + v × B) -> S³` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06`, `08`, `11A/B`, `12`), `1024` (`09–10`, `11C`), `1024–4096` (`exp_unified_em`) |
 
 ### Block 3: `electron` (light electronic layer `S³_e`)
 | Parameter | Axis | Meaning | Typical values |
 | --- | --- | --- | --- |
 | `e_stiffness_q` | `AXIS_ELECTRON` | Electronic `E₂` stiffness (lower than baryon -> wider cloud) | `32` (`08–10`) |
-| `e_skyrme_q` | `AXIS_ELECTRON` | Electronic 3-ary Skyrme stiffness `E₄` | `3600` (`08–10`) |
+| `e_skyrme_q` | `AXIS_ELECTRON, AXIS_E4` | Electronic 3-ary Skyrme stiffness `E₄` | `3600` (`08–10`) |
 | `e_keep_bulk_q` | `AXIS_DAMP` | Electronic retention keep factor per tick | `3860–3900` (`08–10`) |
 | `e_pion_m_q`, `e_v4_q` | `AXIS_V4` | Local tail and `V₄` potential for `S³_e` | `8`, `40` (`08–10`) |
 | `em_ge_q` | `AXIS_EM` | Coupling `S³_e -> A_e` (enters with opposite sign `-J_L`) | `2` (`08`), `0` (`09–10`) |

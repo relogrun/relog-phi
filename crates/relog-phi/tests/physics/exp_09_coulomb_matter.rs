@@ -180,7 +180,7 @@ fn exp_09_joint_u1_and_coulomb_matter_dynamics() {
         );
         assert!(
             r.em_he > 100 && r.em_hb > 100,
-            "seed={seed}: live U(1) Noether radiation (E & B) must coexist with scalar Coulomb"
+            "seed={seed}: unified AXIS_EM 4-current must radiate live E & B alongside scalar Coulomb"
         );
     }
 }

@@ -75,7 +75,7 @@ pub struct EmParams {
     /// Enable unified electromagnetic field `(φ, A_e)` (`E = -ΔA - ∇φ`, `B = curl A`).
     pub enabled: bool,
     /// Unified wave stiffness `c²_em / 4096` (3-ary curl uses `em_c2_q`; 0-ary `φ` and `div A`
-    /// use exact 3D simplicial Hodge ratio `em_c2_q / 4` so all modes share one light speed `c`).
+    /// use the calibrated simplicial Hodge ratio `em_c2_q / 4` so all modes share one light speed `c`).
     pub em_c2_q: i32,
     /// Gauge curvature/divergence retention damping `γ_em / 4096` (`0` bias on static fields).
     pub em_damp_q: i32,
@@ -274,6 +274,12 @@ impl ModelParams {
         if self.weak.weak_enabled && !self.weak.enabled {
             return Err("weak_enabled requires weak.enabled (AXIS_ISOSPIN)".into());
         }
+        if self.weak.weak_enabled && !self.electron.enabled {
+            return Err("weak_enabled requires electron.enabled (AXIS_ELECTRON)".into());
+        }
+        if self.quantum.quantum_enabled && self.quantum.bell_enabled {
+            return Err("quantum_enabled and bell_enabled cannot be combined in one regime".into());
+        }
         if self.quantum.q_flux_shift > 30
             || self.quantum.q_rearm < 0
             || self.quantum.q_work_fn < 0
@@ -292,7 +298,17 @@ impl ModelParams {
 
     /// Compile this parameter passport into the flat engine [`PhiAlgebra`].
     pub const fn to_algebra(&self) -> PhiAlgebra {
-        let mut alg = PhiAlgebra::from_config(self.baryon.to_field_config());
+        let mut alg = if self.baryon.enabled {
+            PhiAlgebra::from_config(self.baryon.to_field_config())
+        } else {
+            PhiAlgebra::from_config(FieldConfig {
+                stiffness_q: 0,
+                skyrme_q: 0,
+                keep_bulk_q: Q_SCALE,
+                pion_m_q: 0,
+                v4_q: 0,
+            })
+        };
         alg.merge_ke_th = self.merge_ke_th;
         if self.em.enabled {
             alg = alg
@@ -408,13 +424,13 @@ pub enum ModelPreset {
     GravityMetric,
     /// Levels 04–05: Autonomous Skyrme `S³` solitons (`B ∈ ℤ`, spin `720°`, Kibble–Zurek quench).
     Solitons,
-    /// Level 06: Pure `U(1)` Maxwell waves, exact Gauss's law (`div_err = 0`), and `1/r²` Coulomb.
+    /// Level 06: Unified covariant `AXIS_EM` 4-potential `(φ, A_e)` waves, `1/r²` Coulomb, and Lorentz force.
     MaxwellU1,
     /// Level 07 / `AME2020`: Lightly bound Skyrme nuclei (`m_π + V₄`) with positive `bindH`.
     NucleiV4,
     /// Level 08: Two-layer `S³_p × S³_e + U(1)` proto-chemistry (`H`, `He`, `Li`, `H₂`, `LiH`).
     ChemistryU1,
-    /// Level 09: Two-layer matter with isotropic 4-ary scalar Coulomb `φ = A₀`.
+    /// Level 09: Two-layer matter coupled via unified 4-potential `(φ, A_e)` 4-current and Lorentz force.
     Chemistry4Pot,
     /// Level 10: Weak isospin `(p⁺, n⁰)`, real isotopes (`²H`, `⁴He`), and free neutron beta decay.
     BetaDecay,
@@ -474,10 +490,10 @@ impl ModelPreset {
             Self::Waves => "Lossless S³ E₂ wave propagation, light cone, and double-slit interference",
             Self::GravityMetric => "S³ E₂ waves with live Split topological metric densification",
             Self::Solitons => "Autonomous S³ Skyrme solitons (E₂ + E₄), B ∈ ℤ, spin 720°",
-            Self::MaxwellU1 => "Pure U(1) Maxwell field on 2/3-ary holds with exact div E = ρ",
+            Self::MaxwellU1 => "Unified covariant AXIS_EM 4-potential (φ, A_e) with 0-bit div E = 0 free waves",
             Self::NucleiV4 => "Virial-balanced Lightly Bound Skyrme nuclei (m_π + V₄, bindH > 0)",
-            Self::ChemistryU1 => "Two-layer S³_p × S³_e coupled via shared U(1) gauge holds",
-            Self::Chemistry4Pot => "Two-layer matter coupled via 4-ary scalar Coulomb φ = A₀",
+            Self::ChemistryU1 => "Two-layer S³_p × S³_e coupled via U(1) parallel phase transport on AXIS_EM",
+            Self::Chemistry4Pot => "Two-layer matter coupled via unified AXIS_EM 4-current (ρ_Q, J_Q) and Lorentz force",
             Self::BetaDecay => "Weak isospin doublet (p⁺, n⁰), real isotopes, and n⁰ -> p⁺ + e⁻ + ν̄",
             Self::QuantumPhoton => "U(1) Maxwell waves + HoldKind::Latent single-click photoeffect",
             Self::BellEntanglement => "U(1) causal wave + 2-partner HoldKind::Latent Hopf spin-1/2",

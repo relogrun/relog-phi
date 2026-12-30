@@ -206,7 +206,7 @@ fn parse_args() -> CliOpts {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: phi_render [--scene unfold|quench] [--nodes 24000] [--graph-seed 42] \
+                    "Usage: phi_render [--scene unfold|quench|lorentz|nuclei|h2|beta|bell] [--nodes 24000] [--graph-seed 42] \
                      [--wave-seed 7] [--cool 160] [--evolve 640] [--stride 2] [--fps 30] \
                      [--width 1280] [--height 720] [--palette signed|mono|lab] \
                      [--out-dir renders/01_unfold] [--out path.mp4]"

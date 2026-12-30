@@ -869,7 +869,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         if !has_bit(mask, AXIS_E4) {
             return (S3Diff::default(), 0);
         }
-        let do_p = has_bit(mask, AXIS_E2) || self.skyrme_q != 0;
+        let do_p = has_bit(mask, AXIS_E2) && self.skyrme_q != 0;
         let do_e = has_bit(mask, AXIS_ELECTRON) && self.e_skyrme_q != 0;
         if !do_p && !do_e {
             return (S3Diff::default(), 0);
@@ -900,7 +900,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         if !has_bit(mask, AXIS_E4) {
             return S3Diff::default();
         }
-        let do_p = has_bit(mask, AXIS_E2) || self.skyrme_q != 0;
+        let do_p = has_bit(mask, AXIS_E2) && self.skyrme_q != 0;
         let do_e = has_bit(mask, AXIS_ELECTRON) && self.e_skyrme_q != 0;
         if !do_p && !do_e {
             return S3Diff::default();
@@ -1084,7 +1084,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         if !has_bit(mask, AXIS_E4) {
             return false;
         }
-        let do_p = has_bit(mask, AXIS_E2) || self.skyrme_q != 0;
+        let do_p = has_bit(mask, AXIS_E2) && self.skyrme_q != 0;
         let do_e = has_bit(mask, AXIS_ELECTRON) && self.e_skyrme_q != 0;
         do_p || do_e
     }

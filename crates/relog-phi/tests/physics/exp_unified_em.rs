@@ -777,9 +777,10 @@ fn unified_em_biot_savart_from_moving_soliton_and_dipole_radiation() {
         assert!(hb_pos > hb_stat * 3.0 && hb_pos > 1e5, "seed={seed}: moving proton must generate B");
         assert!(hb_neut < hb_pos * 1e-3, "seed={seed}: neutral neutron must generate ~0 B");
         // Reversing velocity `-v` OR flipping charge `e⁻` reverses Biot–Savart circulation sign!
+        // `phi_hat = (0, -z, y) / rho` follows the right-hand rule around `+x`, so `p⁺(+v)` must be `+`.
         assert!(
-            circ_pos.abs() > 500.0,
-            "seed={seed}: azimuthal Biot-Savart circulation too small: {circ_pos}"
+            circ_pos > 500.0,
+            "seed={seed}: right-hand-rule Biot-Savart circulation must be positive for p+(+v): {circ_pos}"
         );
         assert!(
             circ_pos * circ_neg < 0.0,
@@ -901,8 +902,9 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
         let dy_e_pos = run_lorentz_b(12_000.0, true, Q_R);
         let dy_n_pos = run_lorentz_b(12_000.0, false, -Q_R);
 
-        // Pure-gauge control: `A_{u->v} = χ_v - χ_u` (`B == 0`, `E == 0`, same scale as `B_z`)
-        // on moving `p⁺` to bound curved-`S³` discrete-volume gauge residual.
+        // Matched-gradient pure-gauge control: quadratic `χ = 0.5 * B_z * x * y` gives
+        // `A_x = 0.5 B_z y, A_y = 0.5 B_z x` (same scale and spatial gradient `∇A` as `B_z`,
+        // yet `B = curl A == 0` identically to 0 bits on every triangle!) on moving `p⁺`.
         let dy_p_gauge = {
             let mut s = base_space.clone();
             seed_moving_skyrmion(&mut s, &coords, [0.0, 0.0, 0.0], [0.22, 0.0, 0.0], 2.5, false, Q_R);
@@ -913,7 +915,7 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
             alg.coul_g_q = 0;
             alg.coul_f_q = 4096;
             let chi: Vec<i64> = (0..coords.len())
-                .map(|u| (12_000.0 * (0.4 * coords[u][0] + 0.3 * coords[u][1])).round() as i64)
+                .map(|u| (0.5 * 12_000.0 * coords[u][0] * coords[u][1]).round() as i64)
                 .collect();
             for &(eid, u, v) in &edges {
                 let a = chi[v] - chi[u];

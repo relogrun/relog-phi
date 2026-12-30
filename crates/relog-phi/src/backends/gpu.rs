@@ -293,6 +293,7 @@ pub struct GpuBatch {
     watch_pair_dense: Vec<u32>,
     watch_pair_hids: Vec<HoldId>,
     watch_cache_raw: Vec<MarkId>,
+    watch_cache_regime: MarkId,
     watch_cache_topo: u64,
     watch_cache_hold_dyn: bool,
     watch_q_cur: Vec<i32>,
@@ -368,6 +369,7 @@ impl GpuBatch {
             watch_pair_dense: Vec::new(),
             watch_pair_hids: Vec::new(),
             watch_cache_raw: Vec::new(),
+            watch_cache_regime: usize::MAX,
             watch_cache_topo: 0,
             watch_cache_hold_dyn: false,
             watch_q_cur: Vec::new(),
@@ -472,6 +474,7 @@ impl GpuBatch {
             return;
         }
         self.destroy_session();
+        self.watch_cache_topo = 0;
         let n = fabric.marks.len();
         let n_holds = fabric.holds.len();
         let cache = fabric.prepare_regime_flat(regime, max_k, hold_dyn);
@@ -975,6 +978,8 @@ impl GpuBatch {
         let np = self.pair_hold_ids.len();
         let trace_dyn = algebra.enable_trace_dynamics(&spec.active_axes);
         if !trace_dyn && (!hold_dyn || np == 0) {
+            self.state_resident = false;
+            self.last_trace_dyn = false;
             for &u in &self.scope {
                 fabric.marks[u].prev = fabric.marks[u].state;
             }
@@ -1200,17 +1205,22 @@ impl GpuBatch {
         }
         self.state_resident = true;
         self.last_trace_dyn = trace_dyn;
+        if has_em && algebra.coul_g_q != 0 {
+            self.has_nonzero_phi = true;
+        }
 
         let record_accel = n_ticks == 1;
         if let Some(watch) = watch_traces
             && use_subset
         {
-            if self.watch_cache_topo != self.topo_version
+            if self.watch_cache_regime != self.regime
+                || self.watch_cache_topo != self.topo_version
                 || self.watch_cache_hold_dyn != hold_dyn
                 || self.watch_cache_raw.as_slice() != watch
             {
                 self.watch_cache_raw.clear();
                 self.watch_cache_raw.extend_from_slice(watch);
+                self.watch_cache_regime = self.regime;
                 self.watch_cache_topo = self.topo_version;
                 self.watch_cache_hold_dyn = hold_dyn;
                 self.watch_trace_ids.clear();

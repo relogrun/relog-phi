@@ -236,7 +236,7 @@ pub struct HoldCoupling {
     pub tri_count: usize,
 }
 
-/// Discrete, integer-only first-class `Diff` algebra supplied by a projection (`relog-dc v0.1.0`).
+/// Discrete, integer-only first-class `Diff` algebra supplied by a projection (`relog-dc v0.2.0`).
 ///
 /// The algebra does not traverse neighbors or holds: `Fabric` performs all `k = 2, 3, 4, …`
 /// traversal via its `O(deg)` incidence index, accumulates `net_d1 = ∑ diff1`, `net_d2 = ∑ diff2`,

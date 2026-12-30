@@ -727,6 +727,9 @@ impl<S: Clone> Fabric<S> {
         if let Some((eid, sign)) = self.find_oriented_pair_hold(u, v) {
             self.holds[eid].val = sign * val;
             self.holds[eid].prev_val = sign * prev_val;
+            if eid < self.scratch.hold_accel.len() {
+                self.scratch.hold_accel[eid] = 0;
+            }
             true
         } else {
             false
@@ -1359,7 +1362,8 @@ impl<S: Clone> Fabric<S> {
         for &(eid, nv) in &next_holds {
             let old = self.holds[eid].val;
             let old_prev = self.holds[eid].prev_val;
-            self.scratch.hold_accel[eid] = (nv - old) - (old - old_prev);
+            let accel = ((nv as i128) - (old as i128)) - ((old as i128) - (old_prev as i128));
+            self.scratch.hold_accel[eid] = accel.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
             self.holds[eid].prev_val = old;
             self.holds[eid].val = nv;
         }
@@ -1416,7 +1420,12 @@ impl<S: Clone> Fabric<S> {
                     magnitude: mag,
                 });
             }
-            if spec.allow_merge && spec.merge_floor > 0 && mag < spec.merge_floor {
+            if spec.allow_merge
+                && spec.merge_floor > 0
+                && mag < spec.merge_floor
+                && !matches!(self.marks[u].kind, MarkKind::Folded(_))
+                && !matches!(self.marks[v].kind, MarkKind::Folded(_))
+            {
                 merge_candidates.push((eid, u, v, axis, mag));
             }
         }
@@ -1952,6 +1961,8 @@ impl<S: Clone> Fabric<S> {
                             self.deactivate_hold(ve_id);
                             continue;
                         }
+                        let old_val = self.holds[ve_id].val;
+                        let old_prev = self.holds[ve_id].prev_val;
                         let mut new_members: Vec<MarkId> = Vec::new();
                         for &m in &self.holds[ve_id].members {
                             let mapped = if m == v { u } else { m };
@@ -1976,7 +1987,12 @@ impl<S: Clone> Fabric<S> {
                             _ => false,
                         };
                         if new_members.len() >= 2 && !duplicate {
-                            self.add_hold(new_members);
+                            let is_pair = new_members.len() == 2;
+                            let nhid = self.add_hold(new_members);
+                            if is_pair {
+                                self.holds[nhid].val = old_val;
+                                self.holds[nhid].prev_val = old_prev;
+                            }
                         }
                     }
                     HoldKind::Fold => {
@@ -2186,7 +2202,7 @@ impl<S: Clone> Fabric<S> {
             for &pid in &self.pair_incident[u] {
                 let h = &self.holds[pid];
                 if h.active {
-                    let e = (h.val - h.prev_val) as i128;
+                    let e = (h.val as i128) - (h.prev_val as i128);
                     flux += e * e;
                     if pid < self.scratch.hold_accel.len() {
                         let de = self.scratch.hold_accel[pid] as i128;
@@ -2329,7 +2345,7 @@ impl<S: Clone> Fabric<S> {
                         regime,
                         folded: fid,
                         axis: 0,
-                        magnitude: spec.hold_limit + 1,
+                        magnitude: spec.hold_limit.saturating_add(1),
                     });
                 }
                 continue;
@@ -2368,7 +2384,7 @@ impl<S: Clone> Fabric<S> {
                 } else {
                     0
                 };
-                let now_closed = stable >= spec.closure_window;
+                let now_closed = !breached && stable >= spec.closure_window;
                 if let MarkKind::Folded(fv) = &mut self.marks[fid].kind {
                     fv.invariant = proj.invariant;
                     fv.stable_ticks = stable;

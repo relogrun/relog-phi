@@ -2007,11 +2007,16 @@ fn model_params_presets_roundtrip_and_experiment_parity() {
     use relog_phi::experiments::exp_09_coulomb_matter::CoulombMatterParams;
     use relog_phi::experiments::exp_10_isospin_weak::IsospinWeakParams;
 
-    let samples = [
-        PhiState::rest(),
-        PhiState::with_q([0, Q_R, 0, 0], false),
-        PhiState::with_pair([0, 0, Q_R, 0], [0, Q_R, 0, 0], false),
-    ];
+    let mut s2 = PhiState::with_q([0, Q_R, 0, 0], false);
+    s2.phi = 1234;
+    s2.iso = Q_R / 2;
+    let mut s3 = PhiState::with_pair([0, 0, Q_R, 0], [0, Q_R, 0, 0], false);
+    s3.phi = -777;
+    s3.iso = -Q_R / 2;
+    let mut s4 = PhiState::with_pair([0, 0, 0, Q_R], [0, 0, Q_R, 0], false);
+    s4.phi = 321;
+    s4.iso = Q_R;
+    let samples = [PhiState::rest(), s2, s3, s4];
 
     for &preset in ModelPreset::ALL {
         let params = preset.params();
