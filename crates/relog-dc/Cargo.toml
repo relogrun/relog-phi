@@ -1,0 +1,8 @@
+[package]
+name = "relog-dc"
+version = "0.2.0"
+edition = "2024"
+description = "Discrete Calculus of Distinctions"
+license = "PolyForm-Noncommercial-1.0.0"
+
+[dependencies]

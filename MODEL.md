@@ -1,0 +1,121 @@
+# `relog-phi` Model Passport
+
+Single reference map of the automaton tick loop, all 30 integer field parameters plus topology controls, and the 10 canonical presets (`02–12`). The programmatic equivalent (`ModelParams` and `ModelPreset::ALL` with `serde` JSON support, validation, and direct compilation into `PhiAlgebra` + `RegimeSpec`) lives in `crates/relog-phi/src/core/model.rs`.
+
+## 1. Anatomy of One `Fabric::step_regime` Tick
+
+All state and topology dynamics execute strictly inside the integer-only automaton `relog_dc::Fabric::step_regime` with zero `f32`/`f64` arithmetic and zero spatial coordinates:
+
+1. **Rest background:** every trace at rest holds `q = [65536, 0, 0, 0]`, `qe = [65536, 0, 0, 0]`, `phi = 0`, `iso = 0`, and `A_e = 0`. There is no empty vacuum box; the background is the rest state of the fabric of traces and holds.
+2. **2-ary holds (`diff1_on_hold`):**
+   - `AXIS_E2`: gradient stiffness of the heavy baryonic layer `S³_p` (waves and edge tension).
+   - `AXIS_ELECTRON`: gradient stiffness of the light electronic layer `S³_e` (`qe`).
+   - `AXIS_U1`: parallel phase transport along the oriented gauge connection `A_e` (opposite sign on `S³_p` vs `S³_e`) and electric retention `E_e = A_e - prev(A_e)`.
+   - `AXIS_COULOMB`: propagation of the scalar 4-potential `φ = A₀`.
+   - `AXIS_ISOSPIN`: alignment of weak isospin `iso ∈ [-Q_R, +Q_R]`.
+3. **3-ary holds (triangles):**
+   - `diff2` (`AXIS_E4`): Skyrme quartic core stabilizer `E₄` preventing 3D vortex collapse.
+   - `tri_hold_current` (`AXIS_U1`): magnetic loop flux `B_t`, discrete `curl B`, and bit-exact discrete Gauss's law conservation `div E = ρ` (`0` bits drift).
+4. **4-ary holds (tetrahedra):**
+   - `diff3` (`AXIS_CHARGE_B`, `AXIS_CHARGE_L`): exact signed integer Brouwer topological charges `B, L ∈ ℤ`.
+   - `diff3_feedback` (`AXIS_COULOMB`): charge source `ρ_Q = det4_p - det4_e -> φ` and exact variational Coulomb backreaction `±φ · cof(det4)` onto `S³_p` and `S³_e` (coupled to weak isospin via `Q = (1 + iso/Q_R)/2 · B`).
+5. **Trace update (`apply_step`):** Verlet inertia through retention `cur - prev`, integer projection onto the 3-sphere `S³` of radius `Q_R = 65536`, local nuclear potential `AXIS_V4` (`m_π + V₄`), bulk damping `AXIS_DAMP`, and local chiral weak hinge `AXIS_WEAK` (`n⁰ → p⁺ + e⁻ + recoil wave`).
+6. **Topology and pre-metric holds:**
+   - `Split` / `Merge` (`TopoConfig`): closed `S³` unfolding from 8 traces (Rivara longest-`diff1` bisection) and live field-driven metric densification (`03`, `04`, `07`).
+   - `HoldKind::Latent` (`AXIS_QUANTUM`, `AXIS_BELL`): pre-metric one-shot differentiation for indivisible single photons (`11`) and 2-partner entanglement (`12`).
+   - `Fold` / `Revise` (`AXIS_CORE_INTEGRITY`, `AXIS_VALENCE`, `AXIS_SO3`, `AXIS_SPINOR`): invariant observation of shell closure and `720°` spinor double cover.
+
+All fractional couplings use the fixed-point integer scale `Q_SCALE = 4096` (`2048` means `0.5`, `4096` means `1.0`).
+
+---
+
+## 2. All 6 Parameter Blocks (`ModelParams`)
+
+### Block 1: `baryon` (heavy baryonic layer `S³_p`)
+| Parameter | Axis | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `stiffness_q` | `AXIS_E2` | Pairwise `E₂` stiffness (`/ 4096`) | `2048` (waves), `32–64` (solitons, nuclei, chemistry) |
+| `skyrme_q` | `AXIS_E4` | 3-ary Skyrme stiffness `E₄` (`/ 4096`) | `0` (waves), `1600` (nuclei), `2600` (atoms) |
+| `keep_bulk_q` | `AXIS_DAMP` | Velocity retention factor per tick (`4096` = lossless) | `4096` (evolution), `3800–3860` (relaxation) |
+| `pion_m_q` | `AXIS_V4` | Local rest-state attraction `m_π²` (exponential tail) | `0` (pure Skyrme), `3–16` (nuclei and atoms) |
+| `v4_q` | `AXIS_V4` | Lightly Bound Skyrme potential `V₄ = μ(1 - q₀/R)⁴` | `0`, `100–120` (nuclear compactification) |
+
+### Block 2: `em_u1` (light and `U(1)` gauge field)
+| Parameter | Axis | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `em_c2_q` | `AXIS_U1` | Magnetic curl stiffness `c²_em / 4096` (light speed squared) | `128` (`06`), `256` (`11–12`), `320` (`08`) |
+| `em_damp_q` | `AXIS_U1` | 3-ary holonomy damping (preserves `div E = ρ` to `0` bits) | `0` (waves), `160` (field relaxation) |
+| `em_g_q` | `AXIS_U1` | Noether current coupling `S³_p -> U(1)` | `0` (free light), `4` (`08`) |
+
+### Block 3: `electron` (light electronic layer `S³_e`)
+| Parameter | Axis | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `e_stiffness_q` | `AXIS_ELECTRON` | Electronic `E₂` stiffness (lower than baryon -> wider cloud) | `32` (`08–10`) |
+| `e_skyrme_q` | `AXIS_ELECTRON` | Electronic 3-ary Skyrme stiffness `E₄` | `3600` (`08–10`) |
+| `e_keep_bulk_q` | `AXIS_DAMP` | Electronic retention keep factor per tick | `3860–3900` (`08–10`) |
+| `e_pion_m_q`, `e_v4_q` | `AXIS_V4` | Local tail and `V₄` potential for `S³_e` | `8`, `40` (`08–10`) |
+| `em_ge_q` | `AXIS_U1` | Coupling `S³_e -> U(1)` (enters with opposite sign `-J_L`) | `2` (`08`), `0` (`09–10`) |
+
+### Block 4: `coulomb` (scalar 4-potential `φ = A₀`)
+| Parameter | Axis | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `coul_c2_q` | `AXIS_COULOMB` | Wave stiffness of `φ` (`/ 4096`) | `2048` (`09–10`) |
+| `coul_damp_q` | `AXIS_COULOMB` | Radiative damping of `φ` | `512` (`09–10`) |
+| `coul_m2_q` | `AXIS_COULOMB` | IR Yukawa mass (anchors zero of `φ` on closed `S³` for `Q ≠ 0`) | `8` (`09–10`) |
+| `coul_g_q` | `AXIS_COULOMB` | Topological charge source `det4 -> φ` | `128` (`09–10`) |
+| `coul_f_q` | `AXIS_COULOMB` | Variational Coulomb backreaction `±φ · cof(det4) -> S³` | `1024` (`09–10`) |
+
+### Block 5: `weak` (weak isospin `(p⁺, n⁰)` and beta decay)
+| Parameter | Axis | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `iso_k_q` | `AXIS_ISOSPIN` | 2-ary isospin alignment inside a nucleon core | `28` (`10`) |
+| `iso_keep_q` | `AXIS_ISOSPIN` | Isospin retention keep factor per tick | `3650` (`10`) |
+| `iso_well_q` | `AXIS_ISOSPIN` | Bistable `p⁺ (+Q_R)` / `n⁰ (-Q_R)` double-well inside cores | `800` (`10`) |
+| `iso_bias_q` | `AXIS_ISOSPIN` | Neutron–proton mass gap `m_n > m_p` (biases free `n⁰ -> p⁺`) | `470` (`10`) |
+| `weak_g_q` | `AXIS_WEAK` | Chiral weak hinge `Δiso ≠ 0 -> S³_e` (signed electron nucleation) | `48000` (`10`) |
+
+### Block 6: `quantum` (`HoldKind::Latent`) and `topo` (`Split` / `Merge`)
+| Parameter | Axis / Mechanism | Meaning | Typical values |
+| --- | --- | --- | --- |
+| `q_flux_shift`, `q_rearm` | `AXIS_QUANTUM` | Bit-shift scaling `U(1)` flux into `q_debt` and re-arm margin | `16`, `0` (`11`) |
+| `q_work_fn`, `q_kick_scale` | `AXIS_QUANTUM` | Photoelectric work function `W` and `S³_e` recoil gain | `580`, `800000` (`11`) |
+| `q_warmup_ticks`, `q_ready_ticks` | `AXIS_QUANTUM` | Warmup and accumulation window for local frequency `ω_q` | `28`, `48` (`11`) |
+| `allow_split`, `allow_merge` | `TopoConfig` | Enable edge splitting and merging inside `step_regime` | `true/false` (`03`, `04`, `07`) |
+| `split_th`, `merge_th`, `max_deg` | `TopoConfig` | `diff1` thresholds, degree cap, and `max_nodes`/`min_nodes` | `640`, `2`, `40` (`03`) |
+
+---
+
+## 3. Summary Table of All 10 Presets (`ModelPreset::ALL`)
+
+| Preset (`ModelPreset`) | Levels | Active Axes | Key Values |
+| --- | --- | --- | --- |
+| `Waves` | `02` | `E2` | `k2 = 2048`, `keep = 4096` |
+| `GravityMetric` | `03` | `E2` + `Split` | `k2 = 2048`, `split_th = 640`, `max_deg = 40` |
+| `Solitons` | `04–05` | `E2, E4` | `k2 = 32`, `k4 = 1600`, `keep = 4096` |
+| `MaxwellU1` | `06` | `U1` | `em_c2 = 128`, `baryon = off` |
+| `NucleiV4` | `07 / AME2020` | `E2, E4, DAMP, V4` | `k2 = 64`, `k4 = 1600`, `m_π = 3`, `V4 = 120`, `keep = 3800` |
+| `ChemistryU1` | `08` | `E2, E4, DAMP, V4, U1, ELECTRON` | `k2 = 64/32`, `k4 = 2600/3600`, `em_c2 = 320`, `g = 4/2` |
+| `Chemistry4Pot` | `09` | `E2, E4, DAMP, V4, ELECTRON, COULOMB` | `coul_c2 = 2048`, `coul_g = 128`, `coul_f = 1024`, `m2 = 8` |
+| `BetaDecay` | `10` | `Chemistry4Pot + ISOSPIN, WEAK` | `iso_k = 28`, `well = 800`, `bias = 470`, `weak_g = 48000` |
+| `QuantumPhoton` | `11` | `U1, QUANTUM` | `em_c2 = 256`, `W = 580`, `kick = 800000`, `win = 28/48` |
+| `BellEntanglement` | `12` | `U1, BELL` | `em_c2 = 256`, `2`-partner `HoldKind::Latent` |
+
+### Why is `k2 = 2048` in waves (`02–03`) vs `k2 = 64` in nuclei (`07`)?
+
+This is not a change of physical law, but the discrete timestep (`dt`) and core-radius choice on a finite graph:
+- In pure waves (`02`, `03`), `E₄ = 0`, so `k2 = 2048` achieves the highest stable wave speed (`c ≈ 0.35` hops/tick) within the Courant limit.
+- With the nonlinear 3-ary Skyrme term `E₄ > 0` (`04–10`), `E₄` constrains the stable timestep, while the equilibrium soliton core radius scales as `sqrt(k4 / k2)`. Choosing `k2 = 32..64` and `k4 = 1600..3600` places the core radius at `~3–4` hops — wide enough to prevent discrete baryon-charge slippage on `16k–100k` meshes while preserving Derrick's virial balance (`E₄ ~ E₂`).
+
+## 4. Usage in Code
+
+```rust
+use relog_phi::core::model::ModelPreset;
+
+let params = ModelPreset::BetaDecay.params();
+params.validate().unwrap();
+
+let alg = params.to_algebra();
+let spec = params.regime_spec(100);
+```
+
+Any preset serializes losslessly to and from JSON via `serde_json`.

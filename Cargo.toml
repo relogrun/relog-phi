@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/relog-dc",
+    "crates/relog-phi",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
