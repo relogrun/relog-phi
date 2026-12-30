@@ -18,8 +18,8 @@ use std::time::Instant;
 
 use relog_dc::{HoldKind, MarkId, RegimeSpec};
 use relog_phi::core::algebra::{
-    AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, FieldConfig, PhiAlgebra, PhiState, Q_R,
-    Q_SCALE, project_s3,
+    AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_V4, FieldConfig, PhiAlgebra,
+    PhiState, Q_R, Q_SCALE, project_s3,
 };
 use relog_phi::core::gpu::{GpuBatch, gpu_backend_name, gpu_device_name};
 use relog_phi::core::space::{GraphConfig, PhiSpace};
@@ -131,7 +131,7 @@ fn capture_particle(space: &PhiSpace, coords: &[[f64; 3]], on_electron: bool) ->
             space.fabric.marks[u].state.q[0]
         };
         let exc = ((Q_R - q0) as f64 * inv_2qr) as f32;
-        if exc > 0.62 {
+        if exc > 0.72 {
             let p = coords[u];
             pts.push(CorePt {
                 pos: [p[0] as f32, p[1] as f32, p[2] as f32],
@@ -172,21 +172,23 @@ fn simulate_particle(
         skyrme_q: 1600,
         keep_bulk_q: Q_SCALE,
         pion_m_q: 3,
-        v4_q: 120,
+        v4_q: 50,
     });
     alg.e_stiffness_q = 64;
     alg.e_skyrme_q = 1600;
     alg.e_keep_bulk_q = Q_SCALE;
+    alg.e_pion_m_q = 3;
+    alg.e_v4_q = 50;
     alg.em_c2_q = 0; // hold uniform static B_z background constant (`E = 0, φ = 0`)
     alg.coul_g_q = 0;
     alg.coul_f_q = 4096;
 
     let axes = if on_electron {
-        vec![AXIS_ELECTRON, AXIS_E4, AXIS_EM]
+        vec![AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_EM]
     } else if iso_val != Q_R {
-        vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
+        vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_ISOSPIN, AXIS_EM]
     } else {
-        vec![AXIS_E2, AXIS_E4, AXIS_EM]
+        vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM]
     };
     let reg = s.fabric.add_regime(
         RegimeSpec {
@@ -447,9 +449,9 @@ pub fn run_lorentz_scene(opts: &CliOpts) {
     let res_scale = (height as f32 / 720.0).max(0.75);
 
     let center_x = 0.5 * (start[0] + nf[0]);
-    let view_r = 4.6f64;
+    let view_r = 5.4f64;
     let cam_dist = view_r * 2.55;
-    let focal = (width as f64 * 0.78).min(height as f64 * 1.24);
+    let focal = (width as f64 * 0.76).min(height as f64 * 1.20);
     let cx = width as f64 * 0.50;
     let cy_scr = height as f64 * 0.51;
 
@@ -533,10 +535,10 @@ pub fn run_lorentz_scene(opts: &CliOpts) {
                 }
                 let depth_norm = ((rz + view_r) / (2.0 * view_r)).clamp(0.0, 1.0) as f32;
                 let depth_fade = 0.35 + 0.65 * depth_norm * depth_norm;
-                let pw = ((pt.exc - 0.62) / 0.38).clamp(0.0, 1.0);
-                let intensity = (0.16 + gain * pw.powf(1.50)) * depth_fade;
-                let rad = ((0.20 + 0.14 * pw) * (iz as f32 * 0.17))
-                    .clamp(2.6 * res_scale, 7.2 * res_scale);
+                let pw = ((pt.exc - 0.72) / 0.28).clamp(0.0, 1.0);
+                let intensity = (0.20 + gain * pw.powf(1.35)) * depth_fade;
+                let rad = ((0.22 + 0.14 * pw) * (iz as f32 * 0.18))
+                    .clamp(3.0 * res_scale, 7.6 * res_scale);
                 splats.push(Splat {
                     sx,
                     sy: sy_p,
@@ -664,11 +666,11 @@ pub fn run_lorentz_scene(opts: &CliOpts) {
             "FINAL DEFLECTION (3D VIEW)".to_string()
         };
         let line1 = format!(
-            "RELOG-PHI 06 | SEED={} | N={}K | UNIFIED AXIS_EM | LORENTZ Q(V X B) | {phase_str}",
+            "RELOG-PHI 06 | SEED={} | N={}K | LORENTZ Q(V X B) | {phase_str}",
             opts.graph_seed,
             active_n / 1000
         );
-        let line2 = "PROTON P+ AMBER (-Y) | ELECTRON E- CYAN (+Y) | NEUTRON N0 SILVER (STRAIGHT) | BZ OUT";
+        let line2 = "P+ AMBER (-Y) | E- CYAN (+Y) | N0 SILVER (0) | BZ OUT";
         draw_hud_bar(&mut rgb, width, height, &line1, line2);
 
         let footer = format!(
