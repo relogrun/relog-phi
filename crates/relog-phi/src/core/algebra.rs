@@ -788,7 +788,11 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         hold_vals: [i64; 3],
         axes: &[AxisId],
     ) -> [i64; 3] {
-        if !axes.contains(&AXIS_EM) || !axes.contains(&AXIS_E4) {
+        if !axes.contains(&AXIS_EM)
+            || !axes.contains(&AXIS_E4)
+            || self.coul_g_q != 0
+            || self.coul_f_q != 0
+        {
             return [0, 0, 0];
         }
         let need_p =
@@ -835,8 +839,9 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
             return val;
         }
         let e_old = val - prev_val;
-        let need_p = self.em_g_q != 0 && axes.contains(&AXIS_E2);
-        let need_e = self.em_ge_q != 0 && axes.contains(&AXIS_ELECTRON);
+        let use_phase_mode = self.coul_g_q == 0 && self.coul_f_q == 0;
+        let need_p = use_phase_mode && self.em_g_q != 0 && axes.contains(&AXIS_E2);
+        let need_e = use_phase_mode && self.em_ge_q != 0 && axes.contains(&AXIS_ELECTRON);
         let mut j_net = 0i64;
         if need_p || need_e {
             let (c, s) = int_cos_sin_q16(val);
@@ -1086,7 +1091,11 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
 
     fn enable_tri_hold_current(&self, axes: &[AxisId]) -> bool {
         let mask = axes_bits(axes);
-        if !has_bit(mask, AXIS_EM) || !has_bit(mask, AXIS_E4) {
+        if !has_bit(mask, AXIS_EM)
+            || !has_bit(mask, AXIS_E4)
+            || self.coul_g_q != 0
+            || self.coul_f_q != 0
+        {
             return false;
         }
         let need_p = has_bit(mask, AXIS_E2)

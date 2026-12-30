@@ -22,7 +22,7 @@ use crate::core::space::{GraphConfig, PhiSpace};
 use crate::experiments::exp_01_metric::bfs_dist;
 use crate::experiments::exp_04_solitons::closed_s3_tangent_coords;
 
-/// Configuration for Experiment 06A (exact Gauss's law & 3D Coulomb `1/r²` falloff).
+/// Configuration for Experiment 06A (3D Coulomb `1/r²` falloff & shell Gauss flux on `AXIS_EM`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GaussConfig {
@@ -30,7 +30,6 @@ pub struct GaussConfig {
     pub target_nodes: usize,
     pub max_ticks: usize,
     pub graph: GraphConfig,
-    pub charge_q: i64,
     pub em_c2_q: i32,
     pub em_damp_q: i32,
     pub relax_ticks: usize,
@@ -41,18 +40,14 @@ impl GaussConfig {
         if !(1_000..=50_000).contains(&self.target_nodes) {
             return Err(format!("target_nodes out of range: {}", self.target_nodes));
         }
-        if self.charge_q <= 0 {
-            return Err(format!("charge_q must be > 0, got {}", self.charge_q));
-        }
         self.graph.validate()
     }
 }
 
-/// Quantitative report for Experiment 06A (Gauss's law & 3D `1/r²` radial electric field).
+/// Quantitative report for Experiment 06A (3D `1/r²` radial electric field & shell Gauss flux).
 #[derive(Clone, Debug)]
 pub struct GaussReport {
-    pub charge_q: i64,
-    pub max_div_error: i64,
+    pub max_curl_e_error: i64,
     pub h_e_init: i64,
     pub h_e_final: i64,
     pub shell_fluxes: Vec<(usize, i64)>,
@@ -75,7 +70,7 @@ pub struct GaussReport {
 pub struct CoulombPairReport {
     /// `(separation_hops, v_like, v_opposite, symmetry_err)` for each tested separation `d`.
     pub points: Vec<(usize, i64, i64, f64)>,
-    pub max_div_error: i64,
+    pub max_curl_e_error: i64,
 }
 
 /// Configuration for Experiment 06C (lossless Maxwell `E ↔ B` waves & light cone).
@@ -348,9 +343,8 @@ pub fn run_gauss_coulomb(cfg: &GaussConfig) -> GaussReport {
     .with_em_charge(phi_damp, 0, 4096, 0);
     step_regime_accelerated(&mut space.fabric, reg, &alg, cfg.relax_ticks);
 
-    // Exact `0`-bit `curl E == 0` for static `E = -∇φ` (recorded in `max_div_error` for schema
-    // compatibility alongside exact shell flux measurements below).
-    let max_div_error = max_curl_e_unified(&space.fabric);
+    // Exact `0`-bit `curl E == 0` for static `E = -∇φ` alongside shell flux measurements below.
+    let max_curl_e_error = max_curl_e_unified(&space.fabric);
     let h_e_final = static_phi_energy(&space.fabric);
 
     // Measure shell-crossing electric flux `Φ(r) = ∑_{e crosses r} (φ_u - φ_v)`, mean radial
@@ -443,8 +437,7 @@ pub fn run_gauss_coulomb(cfg: &GaussConfig) -> GaussReport {
     };
 
     GaussReport {
-        charge_q: cfg.charge_q,
-        max_div_error,
+        max_curl_e_error,
         h_e_init,
         h_e_final,
         shell_fluxes,
@@ -541,9 +534,9 @@ pub fn run_coulomb_pairs(seed: u32, target_nodes: usize, relax_ticks: usize) -> 
     };
 
     let mut points = Vec::new();
-    let mut max_div_error = 0i64;
+    let mut max_curl_e_error = 0i64;
     let (h_a, e_a) = relax_energy(true, None);
-    max_div_error = max_div_error.max(e_a);
+    max_curl_e_error = max_curl_e_error.max(e_a);
 
     // Pick a single shortest BFS geodesic ray from pole `a` to an equatorial trace at distance 6.
     let eq_target = (0..n)
@@ -557,7 +550,7 @@ pub fn run_coulomb_pairs(seed: u32, target_nodes: usize, relax_ticks: usize) -> 
         let (h_b, e2) = relax_energy(false, Some((b, 1.0)));
         let (h_like, e3) = relax_energy(true, Some((b, 1.0)));
         let (h_opp, e4) = relax_energy(true, Some((b, -1.0)));
-        max_div_error = max_div_error.max(e2).max(e3).max(e4);
+        max_curl_e_error = max_curl_e_error.max(e2).max(e3).max(e4);
 
         let v_like = h_like - (h_a + h_b);
         let v_opp = h_opp - (h_a + h_b);
@@ -571,7 +564,7 @@ pub fn run_coulomb_pairs(seed: u32, target_nodes: usize, relax_ticks: usize) -> 
 
     CoulombPairReport {
         points,
-        max_div_error,
+        max_curl_e_error,
     }
 }
 

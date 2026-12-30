@@ -222,16 +222,25 @@ impl ModelParams {
         if self.baryon.enabled {
             self.baryon.to_field_config().validate()?;
         }
-        if self.em.enabled
-            && (self.em.em_c2_q < 0
+        if self.em.enabled {
+            if self.em.em_c2_q < 0
                 || self.em.em_damp_q < 0
                 || self.em.em_g_q < 0
                 || self.em.coul_damp_q < 0
                 || self.em.coul_m2_q < 0
                 || self.em.coul_g_q < 0
-                || self.em.coul_f_q < 0)
-        {
-            return Err("EM parameters must be >= 0".into());
+                || self.em.coul_f_q < 0
+            {
+                return Err("EM parameters must be >= 0".into());
+            }
+            let has_phase_j = self.em.em_g_q != 0 || (self.electron.enabled && self.electron.em_ge_q != 0);
+            let has_quad_em = self.em.coul_g_q != 0 || self.em.coul_f_q != 0;
+            if has_phase_j && has_quad_em {
+                return Err(
+                    "cannot mix minimal U(1) phase current (em_g_q/em_ge_q) with 4-ary topological 4-current (coul_g_q/coul_f_q)"
+                        .into(),
+                );
+            }
         }
         if self.electron.enabled {
             if self.electron.e_stiffness_q <= 0 || self.electron.e_skyrme_q < 0 {
@@ -336,21 +345,23 @@ impl ModelParams {
         let mut axes = Vec::new();
         if self.baryon.enabled {
             axes.push(AXIS_E2);
-            if self.baryon.skyrme_q > 0 {
-                axes.push(AXIS_E4);
-            }
-            if self.baryon.keep_bulk_q < Q_SCALE
-                || (self.electron.enabled && self.electron.e_keep_bulk_q < Q_SCALE)
-            {
-                axes.push(AXIS_DAMP);
-            }
-            if self.baryon.pion_m_q != 0
-                || self.baryon.v4_q != 0
-                || (self.electron.enabled
-                    && (self.electron.e_pion_m_q != 0 || self.electron.e_v4_q != 0))
-            {
-                axes.push(AXIS_V4);
-            }
+        }
+        if (self.baryon.enabled && self.baryon.skyrme_q > 0)
+            || (self.electron.enabled && self.electron.e_skyrme_q > 0)
+        {
+            axes.push(AXIS_E4);
+        }
+        if (self.baryon.enabled && self.baryon.keep_bulk_q < Q_SCALE)
+            || (self.electron.enabled && self.electron.e_keep_bulk_q < Q_SCALE)
+            || (self.weak.enabled && self.weak.iso_keep_q < Q_SCALE)
+        {
+            axes.push(AXIS_DAMP);
+        }
+        if (self.baryon.enabled && (self.baryon.pion_m_q != 0 || self.baryon.v4_q != 0))
+            || (self.electron.enabled
+                && (self.electron.e_pion_m_q != 0 || self.electron.e_v4_q != 0))
+        {
+            axes.push(AXIS_V4);
         }
         if self.em.enabled {
             axes.push(AXIS_EM);
@@ -387,7 +398,7 @@ impl ModelParams {
     }
 }
 
-/// Named reference presets corresponding to the verified physical levels `02`–`11`.
+/// Named reference presets corresponding to the verified physical levels `02`–`12`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelPreset {
@@ -414,7 +425,7 @@ pub enum ModelPreset {
 }
 
 impl ModelPreset {
-    /// All canonical reference presets in level order (`02`–`11`).
+    /// All canonical reference presets in level order (`02`–`12`).
     pub const ALL: &'static [ModelPreset] = &[
         ModelPreset::Waves,
         ModelPreset::GravityMetric,
@@ -672,7 +683,7 @@ impl ModelPreset {
                 p.em = EmParams {
                     enabled: true,
                     em_c2_q: 256,
-                    em_damp_q: 0,
+                    em_damp_q: 96,
                     em_g_q: 0,
                     coul_damp_q: 0,
                     coul_m2_q: 0,
@@ -685,9 +696,9 @@ impl ModelPreset {
                     q_flux_shift: 16,
                     q_rearm: 0,
                     q_work_fn: 580,
-                    q_kick_scale: 800_000,
-                    q_warmup_ticks: 28,
-                    q_ready_ticks: 48,
+                    q_kick_scale: 80_000,
+                    q_warmup_ticks: 85,
+                    q_ready_ticks: 125,
                 };
                 p
             }

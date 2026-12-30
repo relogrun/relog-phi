@@ -1,4 +1,5 @@
 use relog_phi::core::algebra::{FieldConfig, PhiAlgebra};
+use relog_phi::core::gpu::GpuBatch;
 use relog_phi::core::space::{GraphConfig, PhiSpace};
 use relog_phi::experiments::exp_02_waves::{self, WaveConfig, WaveMode};
 
@@ -202,9 +203,10 @@ fn audit_barrier_seal_superposition_and_dispersion() {
     exp_02_waves::pin_traces_at_rest(&mut f_closed, &setup.slit_a_nodes);
     exp_02_waves::pin_traces_at_rest(&mut f_closed, &setup.slit_b_nodes);
     let mut max_leak_closed = 0i32;
+    let mut b_closed = GpuBatch::new();
     for t in 0..240 {
         exp_02_waves::drive_sources(&mut f_closed, &setup, &cfg, t);
-        f_closed.fabric.step_regime(reg, &alg);
+        b_closed.step_n(&mut f_closed.fabric, reg, &alg, 1);
         for &u in &setup.screen_nodes {
             max_leak_closed = max_leak_closed.max(f_closed.fabric.marks[u].state.q[1].abs());
         }
@@ -219,6 +221,9 @@ fn audit_barrier_seal_superposition_and_dispersion() {
     exp_02_waves::pin_traces_at_rest(&mut f_a, &setup.slit_b_nodes);
     let mut f_b = base.clone();
     exp_02_waves::pin_traces_at_rest(&mut f_b, &setup.slit_a_nodes);
+    let mut b_ab = GpuBatch::new();
+    let mut b_a = GpuBatch::new();
+    let mut b_b = GpuBatch::new();
     let mut err2 = 0.0f64;
     let mut sig2 = 0.0f64;
     let mut dot = 0.0f64;
@@ -227,9 +232,9 @@ fn audit_barrier_seal_superposition_and_dispersion() {
         exp_02_waves::drive_sources(&mut f_ab, &setup, &cfg, t - 1);
         exp_02_waves::drive_sources(&mut f_a, &setup, &cfg, t - 1);
         exp_02_waves::drive_sources(&mut f_b, &setup, &cfg, t - 1);
-        f_ab.fabric.step_regime(reg, &alg);
-        f_a.fabric.step_regime(reg, &alg);
-        f_b.fabric.step_regime(reg, &alg);
+        b_ab.step_n(&mut f_ab.fabric, reg, &alg, 1);
+        b_a.step_n(&mut f_a.fabric, reg, &alg, 1);
+        b_b.step_n(&mut f_b.fabric, reg, &alg, 1);
         if t >= 193 {
             for &u in &setup.screen_nodes {
                 let y = f_ab.fabric.marks[u].state.q[1] as f64;

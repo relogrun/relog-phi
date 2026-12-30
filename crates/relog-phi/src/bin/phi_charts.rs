@@ -190,7 +190,6 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
                     target_nodes: 24_000,
                     max_ticks: 200,
                     graph: GraphConfig::closed_s3(),
-                    charge_q: 100_000,
                     em_c2_q: 64,
                     em_damp_q: 160,
                     relax_ticks: 260,
@@ -215,8 +214,8 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
 
     for (seed, r_on) in &results {
         eprintln!(
-            "[phi_charts:06_coulomb seed={seed:>4}] div_err={} mean~1/r^{:.3} med~1/r^{:.3} (R2={:.4}) CV={:.3}",
-            r_on.max_div_error,
+            "[phi_charts:06_coulomb seed={seed:>4}] curl_e_err={} mean~1/r^{:.3} med~1/r^{:.3} (R2={:.4}) CV={:.3}",
+            r_on.max_curl_e_error,
             r_on.coulomb_power,
             r_on.median_e_power,
             r_on.median_e_r2,
@@ -253,8 +252,8 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
         }
 
         seed_entries.push(format!(
-            "    {{\"seed\":{seed},\"div_err\":{},\"mean_power\":{:.5},\"median_power\":{:.5},\"median_r2\":{:.5},\"cv\":{:.5},\"shells\":[{}]}}",
-            r_on.max_div_error,
+            "    {{\"seed\":{seed},\"curl_e_err\":{},\"mean_power\":{:.5},\"median_power\":{:.5},\"median_r2\":{:.5},\"cv\":{:.5},\"shells\":[{}]}}",
+            r_on.max_curl_e_error,
             r_on.coulomb_power,
             r_on.median_e_power,
             r_on.median_e_r2,

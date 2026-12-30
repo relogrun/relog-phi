@@ -1530,7 +1530,7 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
     assert!(prof_pbar[0] < -500.0 && (prof_p[0] + prof_pbar[0]).abs() < 2.0, "B=-1 must generate exact opposite φ(r)");
     assert!(prof_e[0] < -500.0 && (prof_p[0] + prof_e[0]).abs() < 2.0, "L=+1 electron must generate exact negative φ(r)");
 
-    // 2. Exact variational finite-difference verification of `diff3_feedback` force:
+    // 2. Exact variational finite-difference verification of `quad_hold_feedback` force:
     //    impose a non-uniform external `φ` gradient across the proton, displace `q` along a random
     //    tangent direction `dq`, and verify `-ΔH_ext / (∑ M_u · F_coul(u) · dq_u) == 1.000 ± 0.02`.
     let mut s_var = s_p.clone();
@@ -1980,6 +1980,23 @@ fn audit2_kernel_and_gpu_edge_case_regressions() {
         [0, Q_R, 0, 0],
         "out-of-scope trace must never be touched by step_n_resident_watch"
     );
+
+    // 6. Regression: `enable_trace_dynamics == false` with `enable_tri_diff2 == true` (`[AXIS_E4]`)
+    //    must never panic with out-of-bounds `net_d2` indexing in `Fabric::step_regime`.
+    let reg_e4_only = cpu.fabric.add_regime(
+        RegimeSpec {
+            tag: 403,
+            active_axes: vec![AXIS_E4],
+            ..Default::default()
+        },
+        PhiState::rest(),
+    );
+    cpu.fabric.bind_scope(reg_e4_only, traces[..100].to_vec());
+    let alg_e4 = PhiAlgebra {
+        skyrme_q: 1600,
+        ..PhiAlgebra::default()
+    };
+    cpu.fabric.step_regime(reg_e4_only, &alg_e4);
 }
 
 #[test]
@@ -2032,5 +2049,20 @@ fn model_params_presets_roundtrip_and_experiment_parity() {
     assert_eq!(
         ModelPreset::BetaDecay.params().to_algebra(),
         IsospinWeakParams::default().to_algebra()
+    );
+
+    // Regression checks for `ModelParams::active_axes()` and EM mode mutual exclusion.
+    let mut elec_only = ModelPreset::Chemistry4Pot.params();
+    elec_only.baryon.enabled = false;
+    elec_only.em.enabled = false;
+    elec_only.validate().expect("electron-only config must validate");
+    let e_axes = elec_only.active_axes();
+    assert!(e_axes.contains(&AXIS_ELECTRON) && e_axes.contains(&AXIS_E4) && e_axes.contains(&AXIS_DAMP) && e_axes.contains(&AXIS_V4));
+
+    let mut hybrid_bad = ModelPreset::Chemistry4Pot.params();
+    hybrid_bad.em.em_g_q = 4;
+    assert!(
+        hybrid_bad.validate().is_err(),
+        "mixing em_g_q with coul_g_q/coul_f_q must fail validation"
     );
 }

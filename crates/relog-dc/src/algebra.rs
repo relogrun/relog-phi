@@ -225,9 +225,10 @@ pub struct Projection {
 }
 
 /// Oriented coboundary/boundary neighborhood couplings delivered to `hold_step` on a 2-ary hold
-/// `⟨u, v⟩`: upper 3-ary curvature (`curl = δ₂ hold_curvature(d₁ A)`), lower 1-ary divergence
-/// gradient (`div_grad = (d₀ hold_divergence(δ₁ A))_{u→v} = sdiv(u) - sdiv(v)`), and incident
-/// 3-ary hold count. All signed fields negate under edge reversal `(u, v) -> (v, u)`.
+/// `⟨u, v⟩`: upper 3-ary curvature minus accumulated 3-ary/4-ary edge currents
+/// (`curl = δ₂ hold_curvature(d₁ A) - J_3 - J_4`), lower 1-ary divergence gradient
+/// (`div_grad = (d₀ hold_divergence(δ₁ A))_{u→v} = sdiv(u) - sdiv(v)`), and incident 3-ary hold
+/// count. All signed fields negate under edge reversal `(u, v) -> (v, u)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HoldCoupling {
     pub curl: i64,
@@ -382,15 +383,6 @@ pub trait DistinctionAlgebra<S: Clone> {
         }
     }
 
-    /// Optional 4-ary variational feedback `[f_a, f_b, f_c, f_d]` from an oriented 4-ary hold
-    /// `[a, b, c, d]` onto its 4 member traces (accumulated into `net_d2`).
-    /// Must vanish on rest `[a, a, a, a]`, permute identically under even permutations, and
-    /// negate under odd permutations (matching oriented `diff3`). Defaults to zero.
-    fn diff3_feedback(&self, _states: [&S; 4], _axes: &[AxisId]) -> [Self::Diff; 4] {
-        let z = self.zero_diff();
-        [z.clone(), z.clone(), z.clone(), z]
-    }
-
     /// Optional performance hint: whether `quad_hold_feedback` exchanges retention-aware feedback
     /// and 6 boundary 2-ary hold currents `[ab, ac, ad, bc, bd, cd]` on 4-ary holds under `axes`.
     fn enable_quad_hold_feedback(&self, _axes: &[AxisId]) -> bool {
@@ -400,16 +392,17 @@ pub trait DistinctionAlgebra<S: Clone> {
     /// Optional retention- and edge-aware 4-ary hold feedback on `[a, b, c, d]` with boundary
     /// 2-ary holds ordered `[ab, ac, ad, bc, bd, cd]`. Returns `(trace_diffs, edge_currents)`.
     /// Must vanish on stationary rest, permute equivariantly under even permutations, and
-    /// antisymmetrically under odd permutations. Defaults to `(diff3_feedback, [0; 6])`.
+    /// antisymmetrically under odd permutations. Defaults to zero.
     fn quad_hold_feedback(
         &self,
-        states: [&S; 4],
+        _states: [&S; 4],
         _prev_states: [&S; 4],
         _edge_vals: [i64; 6],
         _edge_prev: [i64; 6],
-        axes: &[AxisId],
+        _axes: &[AxisId],
     ) -> ([Self::Diff; 4], [i64; 6]) {
-        (self.diff3_feedback(states, axes), [0; 6])
+        let z = self.zero_diff();
+        ([z.clone(), z.clone(), z.clone(), z], [0; 6])
     }
 
     /// Optional performance hint: highest holding arity (`k >= 2`) active under `axes`.
@@ -811,38 +804,11 @@ where
         }
     }
 
-    // 8. 4-ary oriented feedback axioms (`diff3_feedback`): rest identity, even-permutation
+    // 8. 4-ary oriented feedback axioms (`quad_hold_feedback`): rest identity, even-permutation
     // equivariance, and odd-transposition cancellation via `accum_diff`.
     if samples.len() >= 4 {
         let (a, b, c, d) = (&samples[0], &samples[1], &samples[2], &samples[3]);
         let z = algebra.zero_diff();
-        let rest_f = algebra.diff3_feedback([a, a, a, a], axes);
-        if rest_f != [z.clone(), z.clone(), z.clone(), z.clone()] {
-            return Err(format!("diff3_feedback rest axiom violated: {rest_f:?}"));
-        }
-        let f0 = algebra.diff3_feedback([a, b, c, d], axes);
-        let f_even = algebra.diff3_feedback([b, c, a, d], axes);
-        if f_even != [f0[1].clone(), f0[2].clone(), f0[0].clone(), f0[3].clone()] {
-            return Err(format!(
-                "diff3_feedback even-permutation equivariance violated: {f_even:?}"
-            ));
-        }
-        let f_odd = algebra.diff3_feedback([a, b, d, c], axes);
-        let pairs = [
-            (&f0[0], &f_odd[0]),
-            (&f0[1], &f_odd[1]),
-            (&f0[2], &f_odd[3]),
-            (&f0[3], &f_odd[2]),
-        ];
-        for (idx, (p, q)) in pairs.iter().enumerate() {
-            let mut sum = (*p).clone();
-            algebra.accum_diff(&mut sum, q);
-            if sum != z {
-                return Err(format!(
-                    "diff3_feedback odd-transposition antisymmetry violated at slot {idx}: {sum:?}"
-                ));
-            }
-        }
         if algebra.enable_hold_dynamics(axes) && algebra.enable_quad_hold_feedback(axes) {
             let rest_q = algebra.quad_hold_feedback(
                 [a, a, a, a],
@@ -950,10 +916,19 @@ where
         {
             return Err("enable_quad_diff3 / max_active_arity hint disagrees with non-zero diff3".to_string());
         }
-        if max_k < 4 {
-            let fb = algebra.diff3_feedback([&samples[0], &samples[1], &samples[2], &samples[3]], axes);
-            if fb != [zero.clone(), zero.clone(), zero.clone(), zero.clone()] {
-                return Err("max_active_arity < 4 disagrees with non-zero diff3_feedback".to_string());
+        if max_k < 4 || !algebra.enable_quad_hold_feedback(axes) {
+            let (qf, qj) = algebra.quad_hold_feedback(
+                [&samples[0], &samples[1], &samples[2], &samples[3]],
+                [&samples[1], &samples[2], &samples[3], &samples[0]],
+                [120, -85, 43, -61, 97, -34],
+                [100, -70, 50, -55, 80, -30],
+                axes,
+            );
+            if qf != [zero.clone(), zero.clone(), zero.clone(), zero.clone()] || qj != [0; 6] {
+                return Err(
+                    "max_active_arity < 4 / enable_quad_hold_feedback disagrees with non-zero quad_hold_feedback"
+                        .to_string(),
+                );
             }
         }
     }

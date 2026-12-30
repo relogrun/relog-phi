@@ -1,31 +1,47 @@
 //! Unified covariant electromagnetic 4-potential `(φ, A_e)` (`AXIS_EM`) tests:
 //!
-//! 1. Exact `relog-dc` axioms + `0`-bit gauge invariance + `0`-bit Faraday (`ΔB = -curl E`)
-//!    + `0`-bit `div B = 0`.
+//! 1. Exact `relog-dc` axioms + `0`-bit kinematic Faraday (`ΔB = -curl E`), `div B = 0`,
+//!    and dynamical harmonic-gauge invariance across live `step_regime` evolution.
 //! 2. Unified wave speed `c` for scalar `φ`, transverse `A_e` (`B ≠ 0`), and longitudinal `A_e`
-//!    (`div A ≠ 0`) under a single `em_c2_q`, with strict light cone (`0` leaks).
-//! 3. Static Coulomb `1/r²` and `p⁺ + e⁻` attraction from the unified field `E = -ΔA - ∇φ`.
-//! 4. Biot–Savart magnetic field `B` from a moving charged soliton (`p⁺`, `-v`, `e⁻`, `n⁰`)
-//!    and transverse `(E, B)` dipole radiation from accelerating charges.
-//! 5. Unified Lorentz force: inductive light-wave acceleration (`F = -q ∂_t A`, `φ = 0`)
-//!    and magnetic deflection (`F = q (v × B)`, `E = 0`) for `p⁺`, `e⁻`, and `n⁰`.
+//!    (`div A ≠ 0`) under a single `em_c2_q` (0-bit Hodge orthogonality).
+//! 3. Biot–Savart magnetic field `B` from a moving charged soliton (`p⁺`, `-v`, `e⁻`, `n⁰`).
+//! 4. Unified Lorentz force in external test fields (`em_c2_q = 0, coul_g_q = 0`): uniform
+//!    inductive `E_x = -∂_t A_x` (`φ = 0`), static magnetic `B_z` (`E = 0`), right-hand-rule
+//!    signs, and pure-gauge `A = dχ` (`B = 0, E = 0`) control.
+//! 5. Transverse magnetic dipole radiation (`r >= 6`) from an accelerating `p⁺ + e⁻` pair vs a
+//!    non-accelerating dipole control (`coul_g_q = 512, coul_f_q = 0`).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 use relog_dc::{Fabric, HoldKind, MarkId, RegimeSpec, check_algebra_axioms};
 use relog_phi::core::algebra::{
     AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_V4, FieldConfig,
     PhiAlgebra, PhiState, Q_R, project_s3,
 };
+use relog_phi::core::gpu::{GpuBatch, step_regime_accelerated};
 use relog_phi::core::model::ModelPreset;
 use relog_phi::core::space::{GraphConfig, PhiSpace};
 use relog_phi::experiments::exp_04_solitons::closed_s3_tangent_coords;
 
-fn build_s3_space(seed: u32, target_nodes: usize) -> (PhiSpace, Vec<[f64; 3]>) {
+type S3CacheEntry = (PhiSpace, Vec<[f64; 3]>);
+type S3CacheMap = HashMap<(u32, usize), S3CacheEntry>;
+
+fn build_s3_space(seed: u32, target_nodes: usize) -> S3CacheEntry {
+    static CACHE: OnceLock<Mutex<S3CacheMap>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().unwrap().get(&(seed, target_nodes)).cloned() {
+        return hit;
+    }
     let mut space = PhiSpace::new(GraphConfig::closed_s3(), seed);
     space.unfold_s3_to(target_nodes, 200);
     let coords = closed_s3_tangent_coords(&space, [1.0, 0.0, 0.0, 0.0]);
-    (space, coords)
+    let entry = (space, coords);
+    cache
+        .lock()
+        .unwrap()
+        .insert((seed, target_nodes), entry.clone());
+    entry
 }
 
 fn bfs_distances(space: &PhiSpace, src: MarkId) -> Vec<u32> {
@@ -308,7 +324,59 @@ fn unified_em_axioms_gauge_invariance_faraday_and_div_b_zero() {
         assert_eq!(max_gauge_e_err, 0, "seed={seed}: E must be 0-bit gauge invariant");
         assert_eq!(max_gauge_b_err, 0, "seed={seed}: B must be 0-bit gauge invariant");
 
-        // Evolve 40 ticks under `AXIS_EM` and check Faraday `ΔB + curl E == 0` and `div B == 0`.
+        // Dynamical harmonic-gauge invariance across 20 ticks of live `step_regime` evolution:
+        // shifting `φ -> φ + C` (constant) and `A -> A` preserves `(E, B)` to `0` bits dynamically
+        // when `coul_m2_q == 0, coul_damp_q == 0`.
+        let mut space_dyn_a = space.clone();
+        let mut space_dyn_b = space.clone();
+        for &u in &active_traces {
+            space_dyn_b.fabric.marks[u].state.phi += 50_000;
+            space_dyn_b.fabric.marks[u].prev.phi += 50_000;
+        }
+        let reg_a = space_dyn_a.fabric.add_regime(
+            RegimeSpec {
+                active_axes: vec![AXIS_EM],
+                ..RegimeSpec::default()
+            },
+            PhiState::rest(),
+        );
+        space_dyn_a.fabric.add_hold_with_kind(
+            HoldKind::Scope,
+            std::iter::once(reg_a).chain(active_traces.iter().copied()).collect(),
+        );
+        let reg_b = space_dyn_b.fabric.add_regime(
+            RegimeSpec {
+                active_axes: vec![AXIS_EM],
+                ..RegimeSpec::default()
+            },
+            PhiState::rest(),
+        );
+        space_dyn_b.fabric.add_hold_with_kind(
+            HoldKind::Scope,
+            std::iter::once(reg_b).chain(active_traces.iter().copied()).collect(),
+        );
+        let mut alg_dyn = PhiAlgebra::from_config(nuclei_field_config());
+        alg_dyn.em_c2_q = 128;
+        alg_dyn.em_damp_q = 0;
+        step_regime_accelerated(&mut space_dyn_a.fabric, reg_a, &alg_dyn, 20);
+        step_regime_accelerated(&mut space_dyn_b.fabric, reg_b, &alg_dyn, 20);
+        let mut max_dyn_e_err = 0i64;
+        let mut max_dyn_b_err = 0i64;
+        for &(eid, u, v) in &edges {
+            let ea = unified_e_on_edge(&space_dyn_a.fabric, eid, u, v);
+            let eb = unified_e_on_edge(&space_dyn_b.fabric, eid, u, v);
+            max_dyn_e_err = max_dyn_e_err.max((ea - eb).abs());
+        }
+        for &(_, te) in &tris {
+            let ba = unified_b_on_tri(&space_dyn_a.fabric, te);
+            let bb = unified_b_on_tri(&space_dyn_b.fabric, te);
+            max_dyn_b_err = max_dyn_b_err.max((ba - bb).abs());
+        }
+        assert_eq!(max_dyn_e_err, 0, "seed={seed}: dynamical E must stay 0-bit invariant under φ -> φ + C");
+        assert_eq!(max_dyn_b_err, 0, "seed={seed}: dynamical B must stay 0-bit invariant under φ -> φ + C");
+
+        // Evolve 40 ticks under `AXIS_EM` and check kinematic Bianchi/Faraday (`ΔB + curl E == 0`,
+        // `div B == 0`, exact `d² = 0` identities on the discrete cochain complex).
         let regime = space.fabric.add_regime(
             RegimeSpec {
                 active_axes: vec![AXIS_EM],
@@ -327,8 +395,9 @@ fn unified_em_axioms_gauge_invariance_faraday_and_div_b_zero() {
         let mut max_faraday_err = 0i64;
         let mut max_div_b_err = 0i64;
         let mut max_b_seen = 0i64;
+        let mut batch = GpuBatch::new();
         for _ in 0..40 {
-            space.fabric.step_regime(regime, &alg_em);
+            batch.step_n(&mut space.fabric, regime, &alg_em, 1);
             for &(_, te) in &tris {
                 let db = unified_b_on_tri(&space.fabric, te)
                     - unified_b_prev_on_tri(&space.fabric, te);
@@ -446,8 +515,9 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
             );
             let mut s_lo = Vec::with_capacity(ticks);
             let mut s_hi = Vec::with_capacity(ticks);
+            let mut batch = GpuBatch::new();
             for _ in 1..=ticks {
-                s.fabric.step_regime(reg, &a);
+                batch.step_n(&mut s.fabric, reg, &a, 1);
                 let (mut e_lo, mut e_hi) = (0.0f64, 0.0f64);
                 for &u in &active_traces {
                     let du = dist[u] as usize;
@@ -488,8 +558,9 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
             let mut s_lo = Vec::with_capacity(ticks);
             let mut s_hi = Vec::with_capacity(ticks);
             let mut max_b = 0i64;
+            let mut batch = GpuBatch::new();
             for t in 1..=ticks {
-                s.fabric.step_regime(reg, &a);
+                batch.step_n(&mut s.fabric, reg, &a, 1);
                 let mut div_a = vec![0i64; n];
                 for &(eid, u, v) in &edges {
                     let av = s.fabric.holds[eid].val;
@@ -556,8 +627,9 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
             let mut s_lo = Vec::with_capacity(ticks);
             let mut s_hi = Vec::with_capacity(ticks);
             let mut max_div = 0i64;
+            let mut batch = GpuBatch::new();
             for t in 1..=ticks {
-                s.fabric.step_regime(reg, &a);
+                batch.step_n(&mut s.fabric, reg, &a, 1);
                 let (mut e_lo, mut e_hi) = (0.0f64, 0.0f64);
                 for &(tid, te) in &tris {
                     let m = &s.fabric.holds[tid].members;
@@ -671,9 +743,7 @@ fn unified_em_biot_savart_from_moving_soliton_and_dipole_radiation() {
                 HoldKind::Scope,
                 std::iter::once(reg).chain(0..n).collect(),
             );
-            for _ in 0..16 {
-                s.fabric.step_regime(reg, &alg);
-            }
+            step_regime_accelerated(&mut s.fabric, reg, &alg, 16);
             // Measure total magnetic energy `H_B` and Biot–Savart azimuthal projection
             // around `+x` axis (`phi_hat = (0, -z, y) / rho` in the `y-z` plane around core).
             let mut hb = 0.0f64;
@@ -771,9 +841,7 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
                 HoldKind::Scope,
                 std::iter::once(reg).chain(0..n).collect(),
             );
-            for _ in 0..24 {
-                s.fabric.step_regime(reg, &alg);
-            }
+            step_regime_accelerated(&mut s.fabric, reg, &alg, 24);
             core_centroid(&s.fabric, &coords, on_electron)[0] - x0
         };
 
@@ -823,9 +891,7 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
                 HoldKind::Scope,
                 std::iter::once(reg).chain(0..n).collect(),
             );
-            for _ in 0..30 {
-                s.fabric.step_regime(reg, &alg);
-            }
+            step_regime_accelerated(&mut s.fabric, reg, &alg, 30);
             core_centroid(&s.fabric, &coords, on_electron)[1] - y0
         };
 
@@ -835,30 +901,70 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
         let dy_e_pos = run_lorentz_b(12_000.0, true, Q_R);
         let dy_n_pos = run_lorentz_b(12_000.0, false, -Q_R);
 
+        // Pure-gauge control: `A_{u->v} = χ_v - χ_u` (`B == 0`, `E == 0`, same scale as `B_z`)
+        // on moving `p⁺` to bound curved-`S³` discrete-volume gauge residual.
+        let dy_p_gauge = {
+            let mut s = base_space.clone();
+            seed_moving_skyrmion(&mut s, &coords, [0.0, 0.0, 0.0], [0.22, 0.0, 0.0], 2.5, false, Q_R);
+            let y0 = core_centroid(&s.fabric, &coords, false)[1];
+            let mut alg = PhiAlgebra::from_config(nuclei_field_config());
+            alg.keep_bulk_q = 4096;
+            alg.em_c2_q = 0;
+            alg.coul_g_q = 0;
+            alg.coul_f_q = 4096;
+            let chi: Vec<i64> = (0..coords.len())
+                .map(|u| (12_000.0 * (0.4 * coords[u][0] + 0.3 * coords[u][1])).round() as i64)
+                .collect();
+            for &(eid, u, v) in &edges {
+                let a = chi[v] - chi[u];
+                s.fabric.holds[eid].val = a;
+                s.fabric.holds[eid].prev_val = a;
+            }
+            let reg = s.fabric.add_regime(
+                RegimeSpec {
+                    active_axes: vec![AXIS_E2, AXIS_E4, AXIS_EM],
+                    ..RegimeSpec::default()
+                },
+                PhiState::rest(),
+            );
+            s.fabric.add_hold_with_kind(
+                HoldKind::Scope,
+                std::iter::once(reg).chain(0..n).collect(),
+            );
+            step_regime_accelerated(&mut s.fabric, reg, &alg, 30);
+            core_centroid(&s.fabric, &coords, false)[1] - y0
+        };
+
         println!(
-            "[unified-em-4 Lorentz seed={seed}] ind E_x>0: dx(p+)={dx_p:+.3} dx(e-)={dx_e:+.3} dx(n0)={dx_n:+.3} | B_z: dy(p+,+B)={dy_p_pos:+.3} dy(p+,-B)={dy_p_neg:+.3} dy(p+,0)={dy_p_zero:+.3} dy(e-,+B)={dy_e_pos:+.3} dy(n0,+B)={dy_n_pos:+.3}"
+            "[unified-em-4 Lorentz seed={seed}] ind E_x>0: dx(p+)={dx_p:+.3} dx(e-)={dx_e:+.3} dx(n0)={dx_n:+.3} | B_z: dy(p+,+B)={dy_p_pos:+.3} dy(p+,-B)={dy_p_neg:+.3} dy(p+,0)={dy_p_zero:+.3} dy(p+,gauge)={dy_p_gauge:+.3} dy(e-,+B)={dy_e_pos:+.3} dy(n0,+B)={dy_n_pos:+.3}"
         );
         // Inductive `E_x = -∂_t A_x > 0` (`φ = 0`): proton moves `+x`, electron moves `-x`, neutron ~0.
         assert!(dx_p > 0.15, "seed={seed}: proton must accelerate in +x under -∂_t A_x > 0 (got {dx_p:+.3})");
         assert!(dx_e < -0.15, "seed={seed}: electron must accelerate in -x under -∂_t A_x > 0 (got {dx_e:+.3})");
         assert!(dx_n.abs() < 0.05, "seed={seed}: neutral neutron must not accelerate under E (got {dx_n:+.3})");
 
-        // Magnetic Lorentz `q (v × B)`: `+B_z` deflects `p⁺` opposite to `-B_z` and opposite to `e⁻`!
+        // Magnetic Lorentz `q (v × B)` with explicit right-hand-rule signs (`+x × +z = -y`):
+        // `p⁺ (+x, +B_z) -> -y`, `p⁺ (+x, -B_z) -> +y`, `e⁻ (+x, +B_z) -> +y`, `n⁰ -> ~0`, pure gauge -> ~0.
         let defl_p_pos = dy_p_pos - dy_p_zero;
         let defl_p_neg = dy_p_neg - dy_p_zero;
         let defl_e_pos = dy_e_pos - dy_p_zero;
         let defl_n_pos = dy_n_pos - dy_p_zero;
+        let defl_gauge = dy_p_gauge - dy_p_zero;
         assert!(
-            defl_p_pos.abs() > 0.08 && defl_p_pos * defl_p_neg < 0.0,
-            "seed={seed}: reversing B_z must reverse proton Lorentz deflection ({defl_p_pos:+.3} vs {defl_p_neg:+.3})"
+            defl_p_pos < -0.50 && defl_p_neg > 0.50,
+            "seed={seed}: right-hand-rule sign violated for proton in ±B_z ({defl_p_pos:+.3} vs {defl_p_neg:+.3})"
         );
         assert!(
-            defl_p_pos * defl_e_pos < 0.0,
-            "seed={seed}: electron must deflect opposite to proton in +B_z ({defl_p_pos:+.3} vs {defl_e_pos:+.3})"
+            defl_e_pos > 0.50,
+            "seed={seed}: electron must deflect +y in +B_z (got {defl_e_pos:+.3})"
         );
         assert!(
             defl_n_pos.abs() < defl_p_pos.abs() * 0.25,
             "seed={seed}: neutral neutron must not deflect in B_z ({defl_n_pos:+.3} vs {defl_p_pos:+.3})"
+        );
+        assert!(
+            defl_gauge.abs() < defl_p_pos.abs() * 0.15,
+            "seed={seed}: pure-gauge A = dχ (B=0) deflection too large ({defl_gauge:+.3} vs real B {defl_p_pos:+.3})"
         );
     }
 }
@@ -879,7 +985,7 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
             .unwrap();
         let dist = bfs_distances(&base_space, origin_u);
 
-        let run_dipole = |em_on: bool| -> (f64, f64, f64) {
+        let run_dipole = |coul_g_q: i32, coul_f_q: i32| -> (f64, f64, f64) {
             let mut s = base_space.clone();
             // Place `p⁺` at `(-3.2, 0, 0)` and `e⁻` at `(+3.2, 0, 0)` with stable Chemistry4Pot cores (`B=+1, L=+1`).
             seed_moving_skyrmion(&mut s, &coords, [-3.2, 0.0, 0.0], [0.0, 0.0, 0.0], 3.4, false, Q_R);
@@ -900,9 +1006,7 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
                 HoldKind::Scope,
                 std::iter::once(reg_rel).chain(active_traces.iter().copied()).collect(),
             );
-            for _ in 0..30 {
-                s.fabric.step_regime(reg_rel, &alg_base);
-            }
+            step_regime_accelerated(&mut s.fabric, reg_rel, &alg_base, 30);
             for &u in &active_traces {
                 s.fabric.marks[u].prev.q = s.fabric.marks[u].state.q;
                 s.fabric.marks[u].prev.qe = s.fabric.marks[u].state.qe;
@@ -920,8 +1024,8 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
             alg.em_damp_q = 0;
             alg.coul_damp_q = 0;
             alg.coul_m2_q = 0;
-            alg.coul_g_q = if em_on { 512 } else { 0 };
-            alg.coul_f_q = if em_on { 1024 } else { 0 };
+            alg.coul_g_q = coul_g_q;
+            alg.coul_f_q = coul_f_q;
 
             let b_init = s.baryon_charge_diff3(&alg);
             let l_init = s.lepton_charge_diff3(&alg);
@@ -938,9 +1042,7 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
                 HoldKind::Scope,
                 std::iter::once(reg).chain(active_traces.iter().copied()).collect(),
             );
-            for _ in 0..140 {
-                s.fabric.step_regime(reg, &alg);
-            }
+            step_regime_accelerated(&mut s.fabric, reg, &alg, 140);
             let b_fin = s.baryon_charge_diff3(&alg);
             let l_fin = s.lepton_charge_diff3(&alg);
             assert_eq!((b_fin, l_fin), (1, 1), "seed={seed}: dipole must preserve B=+1, L=+1");
@@ -961,23 +1063,27 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
                     hb_far += b * b;
                 }
             }
-            println!("  [dipole em_on={em_on}] B={b_fin:+} L={l_fin:+} phi=[{phi_min}, {phi_max}] d={d0:.2}->{d1:.2} far_HB={hb_far:.0}");
+            println!("  [dipole g={coul_g_q} f={coul_f_q}] B={b_fin:+} L={l_fin:+} phi=[{phi_min}, {phi_max}] d={d0:.2}->{d1:.2} far_HB={hb_far:.0}");
             (d0, d1, hb_far)
         };
 
-        let (d0_on, d1_on, hb_on) = run_dipole(true);
-        let (_d0_off, d1_off, hb_off) = run_dipole(false);
+        let (d0_on, d1_on, hb_on) = run_dipole(512, 1024);
+        // Fair non-accelerating control: identical `coul_g_q = 512` source and identical turn-on/breathing,
+        // with `coul_f_q = 0` so `p⁺` and `e⁻` do not mutually accelerate.
+        let (_d0_ctl, d1_ctl, hb_ctl) = run_dipole(512, 0);
         println!(
-            "[unified-em-5 DipoleRad seed={seed}] ON: d={d0_on:.2}->{d1_on:.2} far_H_B(r>=6)={hb_on:.0} | OFF: d->{d1_off:.2} far_H_B={hb_off:.0}"
+            "[unified-em-5 DipoleRad seed={seed}] ACCEL: d={d0_on:.2}->{d1_on:.2} far_H_B(r>=6)={hb_on:.0} | NO-ACCEL CTL (g=512,f=0): d->{d1_ctl:.2} far_H_B={hb_ctl:.0} (ratio={:.1}x)",
+            hb_on / hb_ctl.max(1.0)
         );
-        // Proton and electron attract each other under unified `(φ, A_e)` AND radiate real `B ≠ 0` wave to far zone!
+        // Accelerating `p⁺ + e⁻` pair must attract and radiate strictly more transverse `B` than
+        // the non-accelerating breathing control with identical `coul_g_q = 512`!
         assert!(
-            d1_on < d1_off - 0.3,
-            "seed={seed}: unified EM must attract p+ and e- ({d1_on:.2} vs ctl {d1_off:.2})"
+            d1_on < d1_ctl - 0.3,
+            "seed={seed}: unified EM must attract p+ and e- ({d1_on:.2} vs ctl {d1_ctl:.2})"
         );
         assert!(
-            hb_on > 1e4 && hb_off == 0.0,
-            "seed={seed}: accelerating p+e- dipole must radiate transverse B wave to r>=6 (got {hb_on:.0})"
+            hb_on > hb_ctl * 3.0 && hb_on > 1e6,
+            "seed={seed}: accelerating p+e- dipole must radiate >= 3x more transverse B than non-accelerating control ({hb_on:.0} vs {hb_ctl:.0})"
         );
     }
 }

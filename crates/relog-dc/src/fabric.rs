@@ -946,9 +946,16 @@ impl<S: Clone> Fabric<S> {
 
         let mut report = StepReport::default();
         let hold_dyn = algebra.enable_hold_dynamics(&spec.active_axes);
+        let quad_fb = algebra.enable_quad_hold_feedback(&spec.active_axes);
         let max_k = algebra
             .max_active_arity(&spec.active_axes)
-            .max(if hold_dyn { 3 } else { 2 });
+            .max(if quad_fb {
+                4
+            } else if hold_dyn {
+                3
+            } else {
+                2
+            });
         let collect_max_k = if spec.allow_split && !self.auto_triples {
             usize::MAX
         } else {
@@ -1150,7 +1157,7 @@ impl<S: Clone> Fabric<S> {
                         self.scratch.hold_tri_cnt[hca] += 1;
                     }
 
-                    if tri_diff2 {
+                    if need_d2 && tri_diff2 {
                         let sa = &self.marks[a].state;
                         let sb = &self.marks[b].state;
                         let sc = &self.marks[c].state;
@@ -1174,7 +1181,7 @@ impl<S: Clone> Fabric<S> {
                         algebra.accum_diff(&mut net_d2[c], &wc);
                     }
                 }
-            } else if tri_diff2 {
+            } else if need_d2 && tri_diff2 {
                 for &(_, a, b, c) in &cache.tri_holds {
                     let sa = &self.marks[a].state;
                     let sb = &self.marks[b].state;
@@ -1250,12 +1257,6 @@ impl<S: Clone> Fabric<S> {
                             self.scratch.hold_curl[hid] -= (sgn as i64) * j_edges[k];
                         }
                     }
-                } else if need_d2 {
-                    let [fa, fb, fc, fd] = algebra.diff3_feedback([sa, sb, sc, sd], axes);
-                    algebra.accum_diff(&mut net_d2[a], &fa);
-                    algebra.accum_diff(&mut net_d2[b], &fb);
-                    algebra.accum_diff(&mut net_d2[c], &fc);
-                    algebra.accum_diff(&mut net_d2[d], &fd);
                 }
             }
         }

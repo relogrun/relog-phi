@@ -292,12 +292,16 @@ pub struct GpuBatch {
     watch_trace_ids: Vec<u32>,
     watch_pair_dense: Vec<u32>,
     watch_pair_hids: Vec<HoldId>,
+    watch_cache_raw: Vec<MarkId>,
+    watch_cache_topo: u64,
+    watch_cache_hold_dyn: bool,
     watch_q_cur: Vec<i32>,
     watch_q_prev: Vec<i32>,
     watch_h_cur: Vec<i64>,
     watch_h_prev: Vec<i64>,
     state_resident: bool,
     last_trace_dyn: bool,
+    has_nonzero_phi: bool,
     #[cfg(phi_gpu_native)]
     session: *mut c_void,
 }
@@ -363,12 +367,16 @@ impl GpuBatch {
             watch_trace_ids: Vec::new(),
             watch_pair_dense: Vec::new(),
             watch_pair_hids: Vec::new(),
+            watch_cache_raw: Vec::new(),
+            watch_cache_topo: 0,
+            watch_cache_hold_dyn: false,
             watch_q_cur: Vec::new(),
             watch_q_prev: Vec::new(),
             watch_h_cur: Vec::new(),
             watch_h_prev: Vec::new(),
             state_resident: false,
             last_trace_dyn: false,
+            has_nonzero_phi: false,
             #[cfg(phi_gpu_native)]
             session: std::ptr::null_mut(),
         }
@@ -1006,6 +1014,7 @@ impl GpuBatch {
         }
 
         if need_upload {
+            self.has_nonzero_phi = false;
             self.flags.fill(0);
             for &u in &self.scope {
                 let st = &fabric.marks[u].state;
@@ -1031,6 +1040,9 @@ impl GpuBatch {
                     if has_em {
                         self.phi_cur[u] = mk.state.phi;
                         self.phi_prev[u] = mk.prev.phi;
+                        if mk.state.phi != 0 || mk.prev.phi != 0 {
+                            self.has_nonzero_phi = true;
+                        }
                     }
                     if has_isospin {
                         self.iso_cur[u] = mk.state.iso;
@@ -1065,6 +1077,7 @@ impl GpuBatch {
         let use_subset = watch_traces.is_some()
             && !has_electron
             && !has_isospin
+            && !self.has_nonzero_phi
             && algebra.coul_g_q == 0
             && algebra.coul_f_q == 0;
         let full_download = !use_subset;
@@ -1192,30 +1205,39 @@ impl GpuBatch {
         if let Some(watch) = watch_traces
             && use_subset
         {
-            self.watch_trace_ids.clear();
-            self.watch_pair_dense.clear();
-            self.watch_pair_hids.clear();
-            for &u in watch {
-                if u < n && (self.flags[u] & FLAG_IN_SCOPE) != 0 {
-                    self.watch_trace_ids.push(u as u32);
-                }
-            }
-            self.watch_trace_ids.sort_unstable();
-            self.watch_trace_ids.dedup();
-            if hold_dyn {
-                for &u_u32 in &self.watch_trace_ids {
-                    let u = u_u32 as usize;
-                    let beg = self.pair_off[u] as usize;
-                    let end = self.pair_off[u + 1] as usize;
-                    for pe in &self.pairs[beg..end] {
-                        self.watch_pair_dense.push(pe.hold_idx);
+            if self.watch_cache_topo != self.topo_version
+                || self.watch_cache_hold_dyn != hold_dyn
+                || self.watch_cache_raw.as_slice() != watch
+            {
+                self.watch_cache_raw.clear();
+                self.watch_cache_raw.extend_from_slice(watch);
+                self.watch_cache_topo = self.topo_version;
+                self.watch_cache_hold_dyn = hold_dyn;
+                self.watch_trace_ids.clear();
+                self.watch_pair_dense.clear();
+                self.watch_pair_hids.clear();
+                for &u in watch {
+                    if u < n && (self.flags[u] & FLAG_IN_SCOPE) != 0 {
+                        self.watch_trace_ids.push(u as u32);
                     }
                 }
-                if !self.watch_pair_dense.is_empty() {
-                    self.watch_pair_dense.sort_unstable();
-                    self.watch_pair_dense.dedup();
-                    for &dense in &self.watch_pair_dense {
-                        self.watch_pair_hids.push(self.pair_hold_ids[dense as usize]);
+                self.watch_trace_ids.sort_unstable();
+                self.watch_trace_ids.dedup();
+                if hold_dyn {
+                    for &u_u32 in &self.watch_trace_ids {
+                        let u = u_u32 as usize;
+                        let beg = self.pair_off[u] as usize;
+                        let end = self.pair_off[u + 1] as usize;
+                        for pe in &self.pairs[beg..end] {
+                            self.watch_pair_dense.push(pe.hold_idx);
+                        }
+                    }
+                    if !self.watch_pair_dense.is_empty() {
+                        self.watch_pair_dense.sort_unstable();
+                        self.watch_pair_dense.dedup();
+                        for &dense in &self.watch_pair_dense {
+                            self.watch_pair_hids.push(self.pair_hold_ids[dense as usize]);
+                        }
                     }
                 }
             }
@@ -1266,7 +1288,6 @@ impl GpuBatch {
                 if sub_rc != 0 {
                     eprintln!("[relog-phi gpu] phi_gpu_session_read_subset failed (rc={sub_rc})");
                     self.state_resident = false;
-                    fabric.ticks += n_ticks as u64;
                     return false;
                 }
             }

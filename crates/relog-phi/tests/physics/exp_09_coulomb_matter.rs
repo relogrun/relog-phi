@@ -151,12 +151,12 @@ fn exp_09_joint_u1_and_coulomb_matter_dynamics() {
             max_ticks: 200,
             graph: GraphConfig::closed_s3(),
             params,
-            // Exact physical `U(1)` parameters from `08` (`ChemistryParams::default()`) combined
-            // directly with `09` `CoulombMatterParams` in one regime!
+            // Pure unified `AXIS_EM` 4-current `(ρ_Q, J_Q)` drives BOTH electrostatic capture `φ`
+            // and live Maxwell `(E, B)` radiation (`em_g_q = em_ge_q = 0`, zero hybrid mixing!).
             em_c2_q: 320,
             em_damp_q: 160,
-            em_g_q: 4,
-            em_ge_q: 2,
+            em_g_q: 0,
+            em_ge_q: 0,
             relax_ticks: 30,
             dress_ticks: 40,
             evolve_ticks: 180,

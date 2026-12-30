@@ -111,6 +111,15 @@ fn find_nvcc(is_windows: bool) -> Option<(PathBuf, Option<PathBuf>)> {
             return Some((default_nvcc, Some(default_root)));
         }
     }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join(bin_name);
+            if cand.exists() {
+                let root = dir.parent().map(Path::to_path_buf);
+                return Some((cand, root));
+            }
+        }
+    }
     if Command::new(bin_name)
         .arg("--version")
         .output()

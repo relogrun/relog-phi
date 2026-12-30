@@ -15,7 +15,6 @@ fn gauss_law_exact_and_coulomb_inverse_square_across_5_seeds() {
                     target_nodes: 24_000,
                     max_ticks: 200,
                     graph: GraphConfig::closed_s3(),
-                    charge_q: 100_000,
                     em_c2_q: 64,
                     em_damp_q: 160,
                     relax_ticks: 260,
@@ -36,8 +35,8 @@ fn gauss_law_exact_and_coulomb_inverse_square_across_5_seeds() {
     let mut sum_p = 0.0;
     for (seed, r, r_off) in &results {
         println!(
-            "[gauss seed={seed:>4}] div_err={} H_E: {}->{} ({:.2}x) flux_r1..6={:?} mean~1/r^{:.3} | med~1/r^{:.3} (R2={:.4}) CV={:.3} | off: H_E={}->{} med_p={:.2} CV={:.2}",
-            r.max_div_error,
+            "[gauss seed={seed:>4}] curl_e_err={} H_E: {}->{} ({:.2}x) flux_r1..6={:?} mean~1/r^{:.3} | med~1/r^{:.3} (R2={:.4}) CV={:.3} | off: H_E={}->{} med_p={:.2} CV={:.2}",
+            r.max_curl_e_error,
             r.h_e_init,
             r.h_e_final,
             r.h_e_final as f64 / r.h_e_init.max(1) as f64,
@@ -52,7 +51,7 @@ fn gauss_law_exact_and_coulomb_inverse_square_across_5_seeds() {
             r_off.mean_shell_cv
         );
         // 1. Exact 0-bit irrotational electrostatics (`curl E == 0` on every 3-ary triangle).
-        assert_eq!(r.max_div_error, 0, "seed {seed}: static curl E must be exact to 0 bit error");
+        assert_eq!(r.max_curl_e_error, 0, "seed {seed}: static curl E must be exact to 0 bit error");
         // 2. Shell flux conservation across bulk shells (`r = 3..=6`) outside the compact `B = +1` core.
         let bulk_fluxes: Vec<f64> = r
             .shell_fluxes
@@ -121,10 +120,10 @@ fn coulomb_opposite_attracts_and_like_repels_across_5_seeds() {
 
     for (seed, r) in &results {
         println!(
-            "[coulomb pairs seed={seed:>4}] div_err={} points(d, V_like, V_opp, sym_err)={:?}",
-            r.max_div_error, r.points
+            "[coulomb pairs seed={seed:>4}] curl_e_err={} points(d, V_like, V_opp, sym_err)={:?}",
+            r.max_curl_e_error, r.points
         );
-        assert_eq!(r.max_div_error, 0, "seed {seed}: Gauss's law violated during pair relaxation");
+        assert_eq!(r.max_curl_e_error, 0, "seed {seed}: static curl E must be exact during pair relaxation");
         assert_eq!(r.points.len(), 3);
         let (_, vl2, vo2, s2) = r.points[0];
         let (_, vl4, vo4, s4) = r.points[1];

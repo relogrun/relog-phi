@@ -128,8 +128,8 @@ __device__ __forceinline__ s128 s128_sub(s128 a, s128 b) {
 __device__ __forceinline__ s128 s128_mul_i64(int64_t a, int64_t b) {
     if (a == 0 || b == 0) return s128_zero();
     bool neg = (a < 0) ^ (b < 0);
-    uint64_t ua = (a < 0) ? (uint64_t)(-a) : (uint64_t)a;
-    uint64_t ub = (b < 0) ? (uint64_t)(-b) : (uint64_t)b;
+    uint64_t ua = (a < 0) ? (0ULL - (uint64_t)a) : (uint64_t)a;
+    uint64_t ub = (b < 0) ? (0ULL - (uint64_t)b) : (uint64_t)b;
     s128 r{ua * ub, __umul64hi(ua, ub)};
     return neg ? s128_neg(r) : r;
 }
@@ -139,7 +139,7 @@ __device__ __forceinline__ s128 s128_mul_s128_i64(s128 a, int64_t b) {
     bool neg_a = ((int64_t)a.hi) < 0;
     s128 ua = neg_a ? s128_neg(a) : a;
     bool neg_b = b < 0;
-    uint64_t ub = neg_b ? (uint64_t)(-b) : (uint64_t)b;
+    uint64_t ub = neg_b ? (0ULL - (uint64_t)b) : (uint64_t)b;
     s128 r{ua.lo * ub, __umul64hi(ua.lo, ub) + ua.hi * ub};
     return (neg_a ^ neg_b) ? s128_neg(r) : r;
 }
@@ -273,8 +273,8 @@ __device__ __forceinline__ uint64_t isqrt_u64(uint64_t n) {
 // Exact signed rounded `(a * b) / den` (half away from zero, matching Rust `div_round_i128`).
 __device__ __forceinline__ int64_t mul_div_round_i128(int64_t a, int64_t b, uint64_t den) {
     bool neg = (a < 0) ^ (b < 0);
-    uint64_t ua = (a < 0) ? (uint64_t)(-a) : (uint64_t)a;
-    uint64_t ub = (b < 0) ? (uint64_t)(-b) : (uint64_t)b;
+    uint64_t ua = (a < 0) ? (0ULL - (uint64_t)a) : (uint64_t)a;
+    uint64_t ub = (b < 0) ? (0ULL - (uint64_t)b) : (uint64_t)b;
     uint64_t hi = __umul64hi(ua, ub);
     uint64_t lo = ua * ub;
     uint64_t half_den = den >> 1;
@@ -302,64 +302,6 @@ __device__ __forceinline__ int64_t mul_div_round_i128(int64_t a, int64_t b, uint
 
 __device__ __forceinline__ bool int4_eq(int4 a, int4 b) {
     return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
-}
-
-__device__ __forceinline__ void cof3_i64(
-    int4 x, int4 y, int4 z,
-    int64_t &c0, int64_t &c1, int64_t &c2, int64_t &c3
-) {
-    int64_t x0 = (int64_t)x.x, x1 = (int64_t)x.y, x2 = (int64_t)x.z, x3 = (int64_t)x.w;
-    int64_t y0 = (int64_t)y.x, y1 = (int64_t)y.y, y2 = (int64_t)y.z, y3 = (int64_t)y.w;
-    int64_t z0 = (int64_t)z.x, z1 = (int64_t)z.y, z2 = (int64_t)z.z, z3 = (int64_t)z.w;
-    c0 =  det3_i64(x1, x2, x3, y1, y2, y3, z1, z2, z3);
-    c1 = -det3_i64(x0, x2, x3, y0, y2, y3, z0, z2, z3);
-    c2 =  det3_i64(x0, x1, x3, y0, y1, y3, z0, z1, z3);
-    c3 = -det3_i64(x0, x1, x2, y0, y1, y2, z0, z1, z2);
-}
-
-__device__ __forceinline__ void i128_mul_add(uint64_t &sum_hi, uint64_t &sum_lo, int64_t a, int64_t b) {
-    bool neg = (a < 0) ^ (b < 0);
-    uint64_t ua = (a < 0) ? (uint64_t)(-a) : (uint64_t)a;
-    uint64_t ub = (b < 0) ? (uint64_t)(-b) : (uint64_t)b;
-    uint64_t p_hi = __umul64hi(ua, ub);
-    uint64_t p_lo = ua * ub;
-    if (neg && (p_hi != 0ULL || p_lo != 0ULL)) {
-        p_lo = ~p_lo + 1ULL;
-        p_hi = ~p_hi + (p_lo == 0ULL ? 1ULL : 0ULL);
-    }
-    uint64_t nl = sum_lo + p_lo;
-    sum_hi += p_hi + (nl < sum_lo ? 1ULL : 0ULL);
-    sum_lo = nl;
-}
-
-__device__ __forceinline__ int64_t det4_div_round_48(int4 w, int64_t c0, int64_t c1, int64_t c2, int64_t c3) {
-    uint64_t hi = 0ULL, lo = 0ULL;
-    i128_mul_add(hi, lo, (int64_t)w.x, c0);
-    i128_mul_add(hi, lo, (int64_t)w.y, c1);
-    i128_mul_add(hi, lo, (int64_t)w.z, c2);
-    i128_mul_add(hi, lo, (int64_t)w.w, c3);
-    bool neg = ((int64_t)hi) < 0;
-    if (neg) {
-        lo = ~lo + 1ULL;
-        hi = ~hi + (lo == 0ULL ? 1ULL : 0ULL);
-    }
-    uint64_t nl = lo + (1ULL << 47);
-    if (nl < lo) hi += 1ULL;
-    uint64_t q = (hi << 16) | (nl >> 48);
-    return neg ? -(int64_t)q : (int64_t)q;
-}
-
-__device__ __forceinline__ int64_t mul_div_round_pow48(int64_t a, int64_t b) {
-    if (a == 0 || b == 0) return 0;
-    bool neg = (a < 0) ^ (b < 0);
-    uint64_t ua = (a < 0) ? (uint64_t)(-a) : (uint64_t)a;
-    uint64_t ub = (b < 0) ? (uint64_t)(-b) : (uint64_t)b;
-    uint64_t hi = __umul64hi(ua, ub);
-    uint64_t lo = ua * ub;
-    uint64_t nl = lo + (1ULL << 47);
-    if (nl < lo) hi += 1ULL;
-    uint64_t q = (hi << 16) | (nl >> 48);
-    return neg ? -(int64_t)q : (int64_t)q;
 }
 
 __device__ __forceinline__ void eval_octant_q16(int64_t x, int64_t &c, int64_t &s) {
@@ -1136,11 +1078,12 @@ __global__ void phi_step_holds_kernel(
     bool use_p = (p.axis_mask & AX_E2) != 0u;
     bool use_e = (p.axis_mask & AX_ELECTRON) != 0u;
     bool use_iso = (p.axis_mask & AX_ISOSPIN) != 0u;
-    bool need_p = (p.em_g_q != 0) && use_p;
-    bool need_e = (p.em_ge_q != 0) && use_e;
-    bool need_e4_p = ((p.axis_mask & AX_E4) != 0u) && use_p
+    bool use_phase_mode = (p.coul_g_q == 0 && p.coul_f_q == 0);
+    bool need_p = use_phase_mode && (p.em_g_q != 0) && use_p;
+    bool need_e = use_phase_mode && (p.em_ge_q != 0) && use_e;
+    bool need_e4_p = use_phase_mode && ((p.axis_mask & AX_E4) != 0u) && use_p
         && p.em_g_q != 0 && p.stiffness_q != 0 && p.skyrme_q != 0;
-    bool need_e4_e = ((p.axis_mask & AX_E4) != 0u) && use_e
+    bool need_e4_e = use_phase_mode && ((p.axis_mask & AX_E4) != 0u) && use_e
         && p.em_ge_q != 0 && p.e_stiffness_q != 0 && p.e_skyrme_q != 0;
     bool need_jq = (p.coul_g_q != 0) && (use_p || use_e);
 
@@ -1292,6 +1235,8 @@ size_t phi_gpu_device_name(char *buf, size_t cap) {
     return len;
 }
 
+} // extern "C"
+
 struct PhiCudaSession {
     uint32_t n_traces = 0;
     uint32_t n_pairs = 0;
@@ -1363,6 +1308,8 @@ struct PhiCudaSession {
         if (stream) cudaStreamDestroy(stream);
     }
 };
+
+extern "C" {
 
 // Create a persistent CUDA session holding static CSR topology + 3-buffer ping-pong rings in HBM3.
 // Static topology (`d_pairs`, `d_tris`, `d_etris`, `d_quads`, `d_equads`) uploads ONCE over PCIe.
@@ -1637,6 +1584,8 @@ int32_t phi_gpu_session_step(
     return 0;
 }
 
+} // extern "C"
+
 __global__ void phi_gather_q_subset_kernel(
     uint32_t count,
     uint32_t n_traces,
@@ -1673,7 +1622,7 @@ __global__ void phi_gather_h_subset_kernel(
     }
 }
 
-int32_t phi_gpu_session_read_subset(
+extern "C" int32_t phi_gpu_session_read_subset(
     void *handle,
     int32_t read_q,
     const uint32_t *trace_ids,
@@ -1760,5 +1709,3 @@ int32_t phi_gpu_session_read_subset(
     }
     return 0;
 }
-
-} // extern "C"

@@ -10,11 +10,11 @@ All state and topology dynamics execute strictly inside the integer-only automat
 2. **2-ary holds (`diff1_on_hold`, `hold_divergence`, `hold_step`):**
    - `AXIS_E2`: gradient stiffness of the heavy baryonic layer `S³_p` (waves and edge tension).
    - `AXIS_ELECTRON`: gradient stiffness of the light electronic layer `S³_e` (`qe`).
-   - `AXIS_EM`: unified covariant electromagnetic 4-potential `(φ, A_e)` in discrete Lorenz gauge (`□φ = ρ_Q`, `□A_e = J_Q`, `E_e = -ΔA_e - ∇φ`, `B_t = curl A_e`), with 3D simplicial Hodge star ratio `c_φ² = c_em² / 4` matching scalar, longitudinal, and transverse light speeds `1:1` and optional parallel phase transport on `S³_p` / `S³_e`.
+   - `AXIS_EM`: unified covariant electromagnetic 4-potential `(φ, A_e)` in discrete Lorenz gauge (`□φ = ρ_Q`, `□A_e = J_Q`, `E_e = -ΔA_e - ∇φ`, `B_t = curl A_e`), with simplicial Hodge ratio `c_φ² = c_em² / 4` (calibrated to the average vertex degree `~13.5` vs edge triangle count `~5.2` of the closed `S³` triangulation, matching scalar, longitudinal, and transverse light speeds `1:1`) and two mutually exclusive matter-coupling modes: minimal `U(1)` phase transport (`em_g_q / em_ge_q`) or 4-ary topological 4-current `(ρ_Q, J_Q)` + Lorentz force (`coul_g_q / coul_f_q`).
    - `AXIS_ISOSPIN`: alignment of weak isospin `iso ∈ [-Q_R, +Q_R]`.
 3. **3-ary holds (triangles):**
    - `diff2` (`AXIS_E4`): Skyrme quartic core stabilizer `E₄` preventing 3D vortex collapse.
-   - `hold_curvature` / `tri_hold_current` (`AXIS_EM`): magnetic loop flux `B_t`, discrete `curl B`, and bit-exact discrete Gauss's law and Faraday/Bianchi conservation (`div E = ρ`, `div B = 0`, `0` bits drift).
+   - `hold_curvature` / `tri_hold_current` (`AXIS_EM`): magnetic loop flux `B_t`, discrete `curl B`, 0-bit discrete `div E = 0` for source-free transverse waves (`06C`, `11A/B`, `12A–C`), and 0-bit discrete `curl E = 0` (static), Faraday's law, and `div B = 0` across the unified field (`06A/B`, `exp_unified_em`).
 4. **4-ary holds (tetrahedra):**
    - `diff3` (`AXIS_CHARGE_B`, `AXIS_CHARGE_L`): exact signed integer Brouwer topological charges `B, L ∈ ℤ`.
    - `quad_hold_feedback` (`AXIS_EM`): conserved topological 4-current `(ρ_Q, J_Q)` sourcing both `φ` and `A_e` (Biot–Savart magnetic field of moving charges) and exact variational Lorentz force `q(E + v × B)` onto `S³_p` and `S³_e` (coupled to weak isospin via `Q = (1 + iso/Q_R)/2 · B`).
@@ -42,13 +42,13 @@ All fractional couplings use the fixed-point integer scale `Q_SCALE = 4096` (`20
 ### Block 2: `em` (unified covariant 4-potential `(φ, A_e)`)
 | Parameter | Axis | Meaning | Typical values |
 | --- | --- | --- | --- |
-| `em_c2_q` | `AXIS_EM` | Unified EM wave stiffness `c²_em / 4096` (`φ` and `div A` use exact 3D simplicial Hodge ratio `em_c2_q / 4`) | `128` (`06`), `256` (`11–12`), `320` (`08`), `512` (`09–10`) |
-| `em_damp_q` | `AXIS_EM` | Curvature/divergence retention damping (preserves `div E = ρ` to `0` bits) | `0` (waves), `64` (`09–10`), `160` (`08`) |
-| `em_g_q` | `AXIS_EM` | Minimal `U(1)` phase-transport current coupling `S³_p -> A_e` | `0` (free light / `09–10`), `4` (`08`) |
+| `em_c2_q` | `AXIS_EM` | Unified EM wave stiffness `c²_em / 4096` (`φ` and `div A` use simplicial Hodge ratio `em_c2_q / 4` calibrated to `S³` mesh connectivity) | `128` (`06`), `256` (`11–12`), `320` (`08`), `512` (`09–10`) |
+| `em_damp_q` | `AXIS_EM` | Curvature/divergence retention damping (preserves 0-bit `div E = 0` on source-free transverse waves) | `0` (waves), `64` (`09–10`), `96` (`11C`), `160` (`08`) |
+| `em_g_q` | `AXIS_EM` | Minimal `U(1)` phase-transport current coupling `S³_p -> A_e` (mutually exclusive with `coul_g_q / coul_f_q`) | `0` (free light / `09–10`), `4` (`08`) |
 | `coul_damp_q` | `AXIS_EM` | Radiative damping of `φ` | `0` (`06`, `08`, `11–12`), `512` (`09–10`) |
 | `coul_m2_q` | `AXIS_EM` | IR Yukawa screening mass (anchors zero of `φ` on closed `S³` for `Q ≠ 0`) | `0` (`06`), `6` (`09–10`) |
-| `coul_g_q` | `AXIS_EM` | 4-ary topological 4-current `(ρ_Q, J_Q)` source gain -> `(φ, A_e)` | `0` (`06`, `08`, `11–12`), `256` (`09–10`) |
-| `coul_f_q` | `AXIS_EM` | 4-ary variational Lorentz force `q(E + v × B) -> S³` | `0` (`06`, `08`, `11–12`), `1024` (`09–10`) |
+| `coul_g_q` | `AXIS_EM` | 4-ary topological 4-current `(ρ_Q, J_Q)` source gain -> `(φ, A_e)` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06C`, `08`, `11A/B`, `12`), `256` (`09–10`, `11C`), `512` (`exp_unified_em`), `4096–8192` (`06A/B`) |
+| `coul_f_q` | `AXIS_EM` | 4-ary variational Lorentz force `q(E + v × B) -> S³` (mutually exclusive with `em_g_q / em_ge_q`) | `0` (`06C`, `08`, `11–12`), `1024` (`09–10`), `2048` (`06B`) |
 
 ### Block 3: `electron` (light electronic layer `S³_e`)
 | Parameter | Axis | Meaning | Typical values |
@@ -72,10 +72,10 @@ All fractional couplings use the fixed-point integer scale `Q_SCALE = 4096` (`20
 | Parameter | Axis / Mechanism | Meaning | Typical values |
 | --- | --- | --- | --- |
 | `q_flux_shift`, `q_rearm` | `AXIS_QUANTUM` | Bit-shift scaling `AXIS_EM` flux into `q_debt` and re-arm margin | `16`, `0` (`11`) |
-| `q_work_fn`, `q_kick_scale` | `AXIS_QUANTUM` | Photoelectric work function `W` and `S³_e` recoil gain | `580`, `800000` (`11`) |
-| `q_warmup_ticks`, `q_ready_ticks` | `AXIS_QUANTUM` | Warmup and accumulation window for local frequency `ω_q` | `28`, `48` (`11`) |
+| `q_work_fn`, `q_kick_scale` | `AXIS_QUANTUM` | Photoelectric work function `W` and `S³_e` recoil gain | `580`, `80000` (`11C`) |
+| `q_warmup_ticks`, `q_ready_ticks` | `AXIS_QUANTUM` | Warmup and accumulation window for local frequency `ω_q` | `85`, `125` (`11C`) |
 | `allow_split`, `allow_merge` | `TopoConfig` | Enable edge splitting and merging inside `step_regime` | `true/false` (`03`, `04`, `07`) |
-| `split_th`, `merge_th`, `max_deg` | `TopoConfig` | `diff1` thresholds, degree cap, and `max_nodes`/`min_nodes` | `640`, `2`, `40` (`03`) |
+| `split_th`, `merge_th`, `merge_ke_th`, `max_deg` | `TopoConfig` | `diff1` split/merge thresholds, kinetic merge threshold, degree cap, and `max_nodes`/`min_nodes` | `640`, `2`, `0`, `40` (`03`) |
 
 ---
 
@@ -91,7 +91,7 @@ All fractional couplings use the fixed-point integer scale `Q_SCALE = 4096` (`20
 | `ChemistryU1` | `08` | `E2, E4, DAMP, V4, EM, ELECTRON` | `k2 = 64/32`, `k4 = 2600/3600`, `em_c2 = 320`, `g = 4/2` |
 | `Chemistry4Pot` | `09` | `E2, E4, DAMP, V4, ELECTRON, EM` | `em_c2 = 512`, `coul_g = 256`, `coul_f = 1024`, `m2 = 6` |
 | `BetaDecay` | `10` | `Chemistry4Pot + ISOSPIN, WEAK` | `iso_k = 28`, `well = 800`, `bias = 495`, `weak_g = 48000` |
-| `QuantumPhoton` | `11` | `EM, QUANTUM` | `em_c2 = 256`, `W = 580`, `kick = 800000`, `win = 28/48` |
+| `QuantumPhoton` | `11` | `EM, QUANTUM` | `em_c2 = 256`, `em_damp = 96`, `W = 580`, `kick = 80000`, `win = 85/125` |
 | `BellEntanglement` | `12` | `EM, BELL` | `em_c2 = 256`, `2`-partner `HoldKind::Latent` |
 
 ### Why is `k2 = 2048` in waves (`02–03`) vs `k2 = 64` in nuclei (`07`)?

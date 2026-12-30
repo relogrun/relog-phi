@@ -919,6 +919,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
             }
         }
     }
+    // Verify 0-bit discrete Gauss conservation `div E == 0` on the source-free incoming reference wave.
     let div1 = vertex_div_e(&ref_s.fabric);
     let mut max_div_err = 0i64;
     for (&a, &b) in div0.iter().zip(div1.iter()) {
