@@ -29,6 +29,7 @@ use relog_phi::core::space::PhiSpace;
 mod bell;
 mod beta;
 mod h2;
+mod lorentz;
 mod nuclei;
 mod unfold;
 
@@ -36,6 +37,7 @@ mod unfold;
 pub enum Scene {
     Quench,
     Unfold,
+    Lorentz,
     Nuclei,
     H2,
     Beta,
@@ -129,11 +131,12 @@ fn parse_args() -> CliOpts {
                 o.scene = match next(&mut i, "--scene").as_str() {
                     "quench" | "04_quench" => Scene::Quench,
                     "unfold" | "01_unfold" => Scene::Unfold,
+                    "lorentz" | "06_lorentz" => Scene::Lorentz,
                     "nuclei" | "07_nuclei" => Scene::Nuclei,
                     "h2" | "09_h2" => Scene::H2,
                     "beta" | "10_beta" => Scene::Beta,
                     "bell" | "12_bell" => Scene::Bell,
-                    other => panic!("unknown --scene {other} (expected unfold|quench|nuclei|h2|beta|bell)"),
+                    other => panic!("unknown --scene {other} (expected unfold|quench|lorentz|nuclei|h2|beta|bell)"),
                 };
             }
             "--nodes" => {
@@ -229,6 +232,20 @@ fn parse_args() -> CliOpts {
                 o.out_dir = PathBuf::from("renders/01_unfold");
             }
         }
+        Scene::Lorentz => {
+            if !custom_nodes {
+                o.nodes = 24_000;
+            }
+            if !custom_width {
+                o.width = 1920;
+            }
+            if !custom_height {
+                o.height = 1080;
+            }
+            if !custom_out_dir {
+                o.out_dir = PathBuf::from("renders/06_lorentz");
+            }
+        }
         Scene::Nuclei => {
             if !custom_nodes {
                 o.nodes = 100_000;
@@ -304,6 +321,7 @@ fn parse_args() -> CliOpts {
         let default_name = match o.scene {
             Scene::Quench => "04_quench.mp4",
             Scene::Unfold => "01_unfold.mp4",
+            Scene::Lorentz => "06_lorentz.mp4",
             Scene::Nuclei => "07_nuclei.mp4",
             Scene::H2 => "09_h2.mp4",
             Scene::Beta => "10_beta.mp4",
@@ -1396,6 +1414,10 @@ fn main() {
     let opts = parse_args();
     if opts.scene == Scene::Unfold {
         unfold::run_unfold_scene(&opts);
+        return;
+    }
+    if opts.scene == Scene::Lorentz {
+        lorentz::run_lorentz_scene(&opts);
         return;
     }
     if opts.scene == Scene::Nuclei {

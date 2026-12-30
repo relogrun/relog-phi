@@ -25,7 +25,7 @@ cargo run --release --bin phi_ame2020 -- --nodes 350000 --seeds 7,42,137,2026,99
 cargo run --release --bin phi_render -- --scene unfold --graph-seed 42
 ```
 
-Available `--scene` values: `unfold`, `quench`, `nuclei`, `h2`, `beta`, `bell`.
+Available `--scene` values: `unfold`, `quench`, `lorentz`, `nuclei`, `h2`, `beta`, `bell`.
 
 ## License
 
