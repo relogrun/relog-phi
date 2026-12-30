@@ -17,7 +17,7 @@ use relog_dc::{MarkId, MarkKind, RegimeSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_CHARGE_L, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_U1, AXIS_V4, AXIS_VALENCE,
+    AXIS_CHARGE_L, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_V4, AXIS_VALENCE,
     FieldConfig, PhiAlgebra, PhiState, Q_R, Q_SCALE, electron_potential_energy_fabric,
     em_energy_fabric, layer_energy_components_fabric, potential_energy_fabric, project_s3,
     q_mul_s3,
@@ -52,9 +52,9 @@ impl Default for ChemistryParams {
             e_keep_bulk_q: p.electron.e_keep_bulk_q,
             e_pion_m_q: p.electron.e_pion_m_q,
             e_v4_q: p.electron.e_v4_q,
-            em_c2_q: p.em_u1.em_c2_q,
-            em_damp_q: p.em_u1.em_damp_q,
-            em_g_q: p.em_u1.em_g_q,
+            em_c2_q: p.em.em_c2_q,
+            em_damp_q: p.em.em_damp_q,
+            em_g_q: p.em.em_g_q,
             em_ge_q: p.electron.em_ge_q,
         }
     }
@@ -77,7 +77,7 @@ impl ChemistryParams {
 
     pub fn to_algebra(&self) -> PhiAlgebra {
         PhiAlgebra::from_config(self.nuclear)
-            .with_u1(self.em_c2_q, self.em_damp_q, self.em_g_q)
+            .with_em(self.em_c2_q, self.em_damp_q, self.em_g_q)
             .with_electron(
                 self.e_stiffness_q,
                 self.e_skyrme_q,
@@ -546,7 +546,7 @@ fn relax_coupled_damped(
     seed_layer(&mut s, pos, el_seeds, true, true);
 
     let alg_damp = params.to_algebra();
-    let alg_init = alg_damp.with_u1(0, 0, 0).with_electron(
+    let alg_init = alg_damp.with_em(0, 0, 0).with_electron(
         params.e_stiffness_q,
         params.e_skyrme_q,
         params.e_keep_bulk_q,
@@ -568,7 +568,7 @@ fn relax_coupled_damped(
     let reg = s.fabric.add_regime(
         RegimeSpec {
             tag: 81,
-            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_DAMP, AXIS_U1],
+            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_DAMP, AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
@@ -626,12 +626,12 @@ pub fn run_hydrogen_capture(cfg: &HydrogenCaptureConfig) -> HydrogenCaptureRepor
             alg_dress.e_keep_bulk_q = cfg.dress_keep_q;
             let mut dress_axes = vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_DAMP];
             if use_u1 {
-                alg_dress = alg_dress.with_u1(
+                alg_dress = alg_dress.with_em(
                     cfg.params.em_c2_q,
                     cfg.dress_em_damp_q,
                     cfg.params.em_g_q,
                 );
-                dress_axes.push(AXIS_U1);
+                dress_axes.push(AXIS_EM);
             } else {
                 alg_dress.em_ge_q = 0;
             }
@@ -653,7 +653,7 @@ pub fn run_hydrogen_capture(cfg: &HydrogenCaptureConfig) -> HydrogenCaptureRepor
         );
         let mut axes = vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4];
         if use_u1 {
-            axes.push(AXIS_U1);
+            axes.push(AXIS_EM);
         }
         let reg_live = s.fabric.add_regime(
             RegimeSpec {
@@ -677,7 +677,7 @@ pub fn run_hydrogen_capture(cfg: &HydrogenCaptureConfig) -> HydrogenCaptureRepor
             if use_u1 { cfg.params.em_ge_q } else { 0 },
         );
         if use_u1 {
-            alg_live = alg_live.with_u1(cfg.params.em_c2_q, cfg.live_em_damp_q, cfg.params.em_g_q);
+            alg_live = alg_live.with_em(cfg.params.em_c2_q, cfg.live_em_damp_q, cfg.params.em_g_q);
         }
 
         let mut batch = GpuBatch::new();

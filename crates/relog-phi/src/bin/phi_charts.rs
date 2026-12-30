@@ -196,12 +196,7 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
                     relax_ticks: 260,
                 };
                 let r_on = exp_06_electromagnetism::run_gauss_coulomb(&cfg);
-                let mut cfg_off = cfg;
-                cfg_off.em_c2_q = 0;
-                cfg_off.em_damp_q = 0;
-                cfg_off.relax_ticks = 20;
-                let r_off = exp_06_electromagnetism::run_gauss_coulomb(&cfg_off);
-                (seed, r_on, r_off)
+                (seed, r_on)
             }));
         }
         hs.into_iter().map(|h| h.join().unwrap()).collect()
@@ -210,39 +205,37 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
     let mut seed_entries = Vec::with_capacity(results.len());
     let mut med_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
     let mut mean_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
-    let mut cv_on_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
-    let mut cv_off_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    let mut flux_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    let mut cv_by_r: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
 
     let mut med_p_sum = 0.0;
     let mut mean_p_sum = 0.0;
-    let mut cv_on_sum = 0.0;
-    let mut cv_off_sum = 0.0;
+    let mut med_r2_sum = 0.0;
+    let mut cv_sum = 0.0;
 
-    for (seed, r_on, r_off) in &results {
+    for (seed, r_on) in &results {
         eprintln!(
-            "[phi_charts:06_coulomb seed={seed:>4}] div_err={} mean~1/r^{:.3} med~1/r^{:.3} (R2={:.4}) CV_on={:.3} CV_off={:.2} ({:.1}x drop)",
+            "[phi_charts:06_coulomb seed={seed:>4}] div_err={} mean~1/r^{:.3} med~1/r^{:.3} (R2={:.4}) CV={:.3}",
             r_on.max_div_error,
             r_on.coulomb_power,
             r_on.median_e_power,
             r_on.median_e_r2,
             r_on.mean_shell_cv,
-            r_off.mean_shell_cv,
-            r_off.mean_shell_cv / r_on.mean_shell_cv.max(1e-9),
         );
         med_p_sum += r_on.median_e_power;
         mean_p_sum += r_on.coulomb_power;
-        cv_on_sum += r_on.mean_shell_cv;
-        cv_off_sum += r_off.mean_shell_cv;
+        med_r2_sum += r_on.median_e_r2;
+        cv_sum += r_on.mean_shell_cv;
 
         let mut shells_json = Vec::new();
         for (&(r, me), &(_, med)) in r_on.shell_mean_e.iter().zip(r_on.shell_median_e.iter()) {
-            let cv_on = r_on
-                .shell_cv
+            let flux = r_on
+                .shell_fluxes
                 .iter()
                 .find(|&&(rr, _)| rr == r)
-                .map(|&(_, v)| v)
+                .map(|&(_, v)| v as f64)
                 .unwrap_or(0.0);
-            let cv_off = r_off
+            let cv = r_on
                 .shell_cv
                 .iter()
                 .find(|&&(rr, _)| rr == r)
@@ -250,25 +243,22 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
                 .unwrap_or(0.0);
             mean_by_r.entry(r).or_default().push(me);
             med_by_r.entry(r).or_default().push(med);
-            if cv_on > 0.0 {
-                cv_on_by_r.entry(r).or_default().push(cv_on);
-            }
-            if cv_off > 0.0 {
-                cv_off_by_r.entry(r).or_default().push(cv_off);
+            flux_by_r.entry(r).or_default().push(flux);
+            if cv > 0.0 {
+                cv_by_r.entry(r).or_default().push(cv);
             }
             shells_json.push(format!(
-                "{{\"r\":{r},\"mean_e\":{me:.5},\"median_e\":{med:.5},\"cv_on\":{cv_on:.5},\"cv_off\":{cv_off:.5}}}"
+                "{{\"r\":{r},\"mean_e\":{me:.5},\"median_e\":{med:.5},\"flux\":{flux:.1},\"cv\":{cv:.5}}}"
             ));
         }
 
         seed_entries.push(format!(
-            "    {{\"seed\":{seed},\"div_err\":{},\"mean_power\":{:.5},\"median_power\":{:.5},\"median_r2\":{:.5},\"cv_on\":{:.5},\"cv_off\":{:.5},\"shells\":[{}]}}",
+            "    {{\"seed\":{seed},\"div_err\":{},\"mean_power\":{:.5},\"median_power\":{:.5},\"median_r2\":{:.5},\"cv\":{:.5},\"shells\":[{}]}}",
             r_on.max_div_error,
             r_on.coulomb_power,
             r_on.median_e_power,
             r_on.median_e_r2,
             r_on.mean_shell_cv,
-            r_off.mean_shell_cv,
             shells_json.join(",")
         ));
     }
@@ -288,45 +278,38 @@ fn run_06_coulomb(seeds: &[u32]) -> String {
             .sqrt();
         let means = &mean_by_r[&r];
         let mean_mean = means.iter().sum::<f64>() / n;
-        let cv_on_vals = cv_on_by_r.get(&r).map(Vec::as_slice).unwrap_or(&[]);
-        let cv_on_mean = if cv_on_vals.is_empty() {
+        let fluxes = &flux_by_r[&r];
+        let flux_mean = fluxes.iter().sum::<f64>() / n;
+        let cv_vals = cv_by_r.get(&r).map(Vec::as_slice).unwrap_or(&[]);
+        let cv_mean = if cv_vals.is_empty() {
             0.0
         } else {
-            cv_on_vals.iter().sum::<f64>() / cv_on_vals.len() as f64
-        };
-        let cv_off_vals = cv_off_by_r.get(&r).map(Vec::as_slice).unwrap_or(&[]);
-        let cv_off_mean = if cv_off_vals.is_empty() {
-            0.0
-        } else {
-            cv_off_vals.iter().sum::<f64>() / cv_off_vals.len() as f64
+            cv_vals.iter().sum::<f64>() / cv_vals.len() as f64
         };
         summary_shells.push(format!(
-            "    {{\"r\":{r},\"mean_e\":{mean_mean:.5},\"median_e\":{med_mean:.5},\"median_std\":{med_std:.5},\"cv_on\":{cv_on_mean:.5},\"cv_off\":{cv_off_mean:.5}}}"
+            "    {{\"r\":{r},\"mean_e\":{mean_mean:.5},\"median_e\":{med_mean:.5},\"median_std\":{med_std:.5},\"flux\":{flux_mean:.1},\"cv\":{cv_mean:.5}}}"
         ));
     }
 
     let n_s = seeds.len() as f64;
-    let avg_cv_on = cv_on_sum / n_s;
-    let avg_cv_off = cv_off_sum / n_s;
+    let avg_cv = cv_sum / n_s;
     eprintln!(
-        "[phi_charts:06_coulomb] {}-seed mean: mean~1/r^{:.3} med~1/r^{:.3} CV={:.3} vs {:.2} ({:.1}x drop) in {:.2}s",
+        "[phi_charts:06_coulomb] {}-seed mean: mean~1/r^{:.3} med~1/r^{:.3} (R2={:.4}) CV={:.3} in {:.2}s",
         seeds.len(),
         mean_p_sum / n_s,
         med_p_sum / n_s,
-        avg_cv_on,
-        avg_cv_off,
-        avg_cv_off / avg_cv_on.max(1e-9),
+        med_r2_sum / n_s,
+        avg_cv,
         t0.elapsed().as_secs_f64()
     );
 
     format!(
-        "{{\n  \"chart\": \"06_coulomb\",\n  \"target_nodes\": 24000,\n  \"seeds_count\": {},\n  \"mean_power\": {:.5},\n  \"median_power\": {:.5},\n  \"mean_cv_on\": {:.5},\n  \"mean_cv_off\": {:.5},\n  \"cv_drop_factor\": {:.5},\n  \"seeds\": [\n{}\n  ],\n  \"summary_shells\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"chart\": \"06_coulomb\",\n  \"target_nodes\": 24000,\n  \"seeds_count\": {},\n  \"mean_power\": {:.5},\n  \"median_power\": {:.5},\n  \"median_r2\": {:.5},\n  \"mean_cv\": {:.5},\n  \"seeds\": [\n{}\n  ],\n  \"summary_shells\": [\n{}\n  ]\n}}\n",
         seeds.len(),
         mean_p_sum / n_s,
         med_p_sum / n_s,
-        avg_cv_on,
-        avg_cv_off,
-        avg_cv_off / avg_cv_on.max(1e-9),
+        med_r2_sum / n_s,
+        avg_cv,
         seed_entries.join(",\n"),
         summary_shells.join(",\n"),
     )

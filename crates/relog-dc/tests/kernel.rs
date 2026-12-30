@@ -6,8 +6,8 @@
 //! - Dynamic `Fold`, recursive `Lift`, top-down `Unfold`, `Revise`
 
 use relog_dc::{
-    AxisId, DistinctionAlgebra, Fabric, FoldSummary, Projection, RegimeSpec, Remainder, StepEvent,
-    check_algebra_axioms,
+    AxisId, DistinctionAlgebra, Fabric, FoldSummary, HoldCoupling, Projection, RegimeSpec,
+    Remainder, StepEvent, check_algebra_axioms,
 };
 
 const AX_MAIN: AxisId = 1;
@@ -904,14 +904,13 @@ impl DistinctionAlgebra<IntQuad> for HoldCurlAlgebra {
         _v_prev: &IntQuad,
         val: i64,
         prev_val: i64,
-        net_curl: i64,
-        _tri_count: usize,
+        coupling: HoldCoupling,
         axes: &[AxisId],
     ) -> i64 {
         if !axes.contains(&AX_HOLD_DYN) {
             return val;
         }
-        let rate = (val - prev_val) - net_curl;
+        let rate = (val - prev_val) - coupling.curl;
         val + rate
     }
 

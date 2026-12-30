@@ -2,7 +2,7 @@
 //! bound neutron inside deuteron (`²H = p⁺ + n⁰`) under ONE identical `ModelPreset::BetaDecay`.
 //!
 //! - All physics runs 100% inside `relog_dc::Fabric::step_regime` / Metal-CUDA `GpuBatch`
-//!   (`AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_COULOMB, AXIS_ISOSPIN, AXIS_WEAK, AXIS_DAMP`).
+//!   (`AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_ISOSPIN, AXIS_WEAK, AXIS_DAMP`).
 //! - Tangent-space coordinates are strictly read-only for `t = 0` placement and 3D visualization.
 
 use std::fs;
@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use relog_dc::{MarkId, RegimeSpec};
 use relog_phi::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_ISOSPIN, AXIS_V4, AXIS_WEAK,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_V4, AXIS_WEAK,
     FieldConfig, PhiAlgebra, PhiState, Q_R, Q_SCALE, project_s3, q_mul_s3,
 };
 use relog_phi::core::gpu::{GpuBatch, gpu_backend_name, gpu_device_name};
@@ -340,7 +340,7 @@ fn simulate_beta_channel(
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_ISOSPIN,
                 AXIS_DAMP,
                 AXIS_WEAK,
@@ -369,8 +369,8 @@ fn simulate_beta_channel(
         ..FieldConfig::default()
     })
     .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-    .with_coulomb(
-        params.matter.coul_c2_q,
+    .with_em(params.matter.em_c2_q, params.matter.em_damp_q, 0)
+    .with_em_charge(
         params.matter.coul_damp_q,
         params.matter.coul_m2_q,
         params.matter.coul_g_q,
@@ -385,7 +385,7 @@ fn simulate_beta_channel(
     batch.invalidate_state();
     batch.step_n_resident(&mut s.fabric, reg, &alg_dress, 40);
 
-    // Phase 3: live evolution with FULL shared `AXIS_WEAK + AXIS_ISOSPIN + AXIS_COULOMB`.
+    // Phase 3: live evolution with FULL shared `AXIS_WEAK + AXIS_ISOSPIN + AXIS_EM`.
     let alg_ev = params.to_algebra();
     let n_snaps = decay_ticks / stride;
     let mut snaps = Vec::with_capacity(n_snaps + 1);

@@ -7,7 +7,8 @@ use std::collections::VecDeque;
 
 use crate::algebra::{
     AxisId, DIFF2_KEEP_DEN, DIFF2_KEEP_NUM, DistinctionAlgebra, FoldSummary, FoldView, Hold,
-    HoldId, HoldKind, Mark, MarkId, MarkKind, RegimeSpec, Remainder, StepEvent, StepReport,
+    HoldCoupling, HoldId, HoldKind, Mark, MarkId, MarkKind, RegimeSpec, Remainder, StepEvent,
+    StepReport,
 };
 
 #[inline]
@@ -59,6 +60,9 @@ pub struct RegimeFlatCache {
     pub tri_edges: Vec<[(HoldId, i8); 3]>,
     /// Active 4-ary `Link` holds inside `scope`: `(hold_id, [a, b, c, d])`.
     pub quad_holds: Vec<(HoldId, [MarkId; 4])>,
+    /// Pre-resolved oriented boundary 2-ary holds for each 4-ary hold when `hold_dyn` is true:
+    /// `[(ab, sab), (ac, sac), (ad, sad), (bc, sbc), (bd, sbd), (cd, scd)]` (`sign == 0` if missing).
+    pub quad_edges: Vec<[(HoldId, i8); 6]>,
     /// Active `k >= 5` `Link` holds inside `scope`.
     pub high_holds: Vec<HoldId>,
     /// Active 2-ary degree (plus `k >= 5` pairwise exchanges) for each mark in `scope`.
@@ -73,6 +77,8 @@ struct StepScratch {
     reach_stamp: u64,
     reach_seen: Vec<u64>,
     hold_curl: Vec<i64>,
+    hold_div: Vec<i64>,
+    hold_div_prev: Vec<i64>,
     hold_tri_cnt: Vec<usize>,
     hold_accel: Vec<i64>,
     next_holds: Vec<(HoldId, i64)>,
@@ -97,6 +103,12 @@ impl StepScratch {
         if self.hold_curl.len() < n_holds {
             self.hold_curl.resize(n_holds, 0);
         }
+        if self.hold_div.len() < n_marks {
+            self.hold_div.resize(n_marks, 0);
+        }
+        if self.hold_div_prev.len() < n_marks {
+            self.hold_div_prev.resize(n_marks, 0);
+        }
         if self.hold_tri_cnt.len() < n_holds {
             self.hold_tri_cnt.resize(n_holds, 0);
         }
@@ -107,9 +119,15 @@ impl StepScratch {
     }
 
     #[inline]
-    fn ensure_hold_scratch(&mut self, n_holds: usize) {
+    fn ensure_hold_scratch(&mut self, n_marks: usize, n_holds: usize) {
         if self.hold_curl.len() < n_holds {
             self.hold_curl.resize(n_holds, 0);
+        }
+        if self.hold_div.len() < n_marks {
+            self.hold_div.resize(n_marks, 0);
+        }
+        if self.hold_div_prev.len() < n_marks {
+            self.hold_div_prev.resize(n_marks, 0);
         }
         if self.hold_tri_cnt.len() < n_holds {
             self.hold_tri_cnt.resize(n_holds, 0);
@@ -769,7 +787,7 @@ impl<S: Clone> Fabric<S> {
             && self.scratch.cache.collect_max_k == collect_max_k
             && (!hold_dyn || self.scratch.cache.hold_dyn);
         if hit {
-            self.scratch.ensure_hold_scratch(self.holds.len());
+            self.scratch.ensure_hold_scratch(self.marks.len(), self.holds.len());
             return;
         }
 
@@ -791,6 +809,7 @@ impl<S: Clone> Fabric<S> {
         cache.tri_holds.clear();
         cache.tri_edges.clear();
         cache.quad_holds.clear();
+        cache.quad_edges.clear();
         cache.high_holds.clear();
         if cache.deg_of.len() < n {
             cache.deg_of.resize(n, 0);
@@ -868,10 +887,36 @@ impl<S: Clone> Fabric<S> {
                                 }
                             }
                             4 => {
-                                cache.quad_holds.push((
-                                    eid,
-                                    [e.members[0], e.members[1], e.members[2], e.members[3]],
-                                ));
+                                let [a, b, c, d] =
+                                    [e.members[0], e.members[1], e.members[2], e.members[3]];
+                                cache.quad_holds.push((eid, [a, b, c, d]));
+                                if hold_dyn {
+                                    let ab = self
+                                        .find_oriented_pair_hold(a, b)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    let ac = self
+                                        .find_oriented_pair_hold(a, c)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    let ad = self
+                                        .find_oriented_pair_hold(a, d)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    let bc = self
+                                        .find_oriented_pair_hold(b, c)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    let bd = self
+                                        .find_oriented_pair_hold(b, d)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    let cd = self
+                                        .find_oriented_pair_hold(c, d)
+                                        .map(|(h, s)| (h, s as i8))
+                                        .unwrap_or((0, 0));
+                                    cache.quad_edges.push([ab, ac, ad, bc, bd, cd]);
+                                }
                             }
                             k => {
                                 cache.high_holds.push(eid);
@@ -986,6 +1031,7 @@ impl<S: Clone> Fabric<S> {
         let tri_diff2 = max_k >= 3 && algebra.enable_tri_diff2(axes);
         let tri_curr = hold_dyn && max_k >= 3 && algebra.enable_tri_hold_current(axes);
         let quad_diff3 = max_k >= 4 && algebra.enable_quad_diff3(axes);
+        let quad_hold_fb = hold_dyn && max_k >= 4 && algebra.enable_quad_hold_feedback(axes);
         let need_d1 = trace_dyn;
         let need_d2 = trace_dyn && (tri_diff2 || max_k >= 4);
 
@@ -1004,14 +1050,22 @@ impl<S: Clone> Fabric<S> {
                 self.scratch.hold_curl[eid] = 0;
                 self.scratch.hold_tri_cnt[eid] = 0;
             }
+            for &u in &cache.scope {
+                self.scratch.hold_div[u] = 0;
+                self.scratch.hold_div_prev[u] = 0;
+            }
         }
 
         // Flat `k = 2` pass (zero `Hold.members` heap indirection, single `mag` per pair).
-        if trace_dyn {
-            if hold_dyn {
-                for &(eid, u, v) in &cache.pair_holds {
-                    let e = &self.holds[eid];
-                    let (hv, hp) = (e.val, e.prev_val);
+        if hold_dyn {
+            for &(eid, u, v) in &cache.pair_holds {
+                let e = &self.holds[eid];
+                let (hv, hp) = (e.val, e.prev_val);
+                self.scratch.hold_div[u] += hv;
+                self.scratch.hold_div[v] -= hv;
+                self.scratch.hold_div_prev[u] += hp;
+                self.scratch.hold_div_prev[v] -= hp;
+                if trace_dyn {
                     let su = &self.marks[u].state;
                     let sv = &self.marks[v].state;
                     let (duv, _, mag) = algebra.diff1_on_hold(su, sv, hv, hp, axes);
@@ -1022,18 +1076,18 @@ impl<S: Clone> Fabric<S> {
                     algebra.accum_diff(&mut net_d1[u], &duv);
                     algebra.accum_diff(&mut net_d1[v], &dvu);
                 }
-            } else {
-                for &(_, u, v) in &cache.pair_holds {
-                    let su = &self.marks[u].state;
-                    let sv = &self.marks[v].state;
-                    let (duv, _, mag) = algebra.diff1(su, sv, axes);
-                    let dvu = algebra.diff1_vec(sv, su, axes);
-                    if mag > report.max_magnitude {
-                        report.max_magnitude = mag;
-                    }
-                    algebra.accum_diff(&mut net_d1[u], &duv);
-                    algebra.accum_diff(&mut net_d1[v], &dvu);
+            }
+        } else if trace_dyn {
+            for &(_, u, v) in &cache.pair_holds {
+                let su = &self.marks[u].state;
+                let sv = &self.marks[v].state;
+                let (duv, _, mag) = algebra.diff1(su, sv, axes);
+                let dvu = algebra.diff1_vec(sv, su, axes);
+                if mag > report.max_magnitude {
+                    report.max_magnitude = mag;
                 }
+                algebra.accum_diff(&mut net_d1[u], &duv);
+                algebra.accum_diff(&mut net_d1[v], &dvu);
             }
         }
 
@@ -1149,7 +1203,7 @@ impl<S: Clone> Fabric<S> {
 
         // Flat `k = 4` pass.
         if max_k >= 4 {
-            for &(_, [a, b, c, d]) in &cache.quad_holds {
+            for (qi, &(_, [a, b, c, d])) in cache.quad_holds.iter().enumerate() {
                 let sa = &self.marks[a].state;
                 let sb = &self.marks[b].state;
                 let sc = &self.marks[c].state;
@@ -1160,7 +1214,43 @@ impl<S: Clone> Fabric<S> {
                     let dad = algebra.diff1_vec(sa, sd, axes);
                     report.diff3_total += algebra.diff3(sa, &dab, &dac, &dad, axes);
                 }
-                if need_d2 {
+                if quad_hold_fb {
+                    let pa = &self.marks[a].prev;
+                    let pb = &self.marks[b].prev;
+                    let pc = &self.marks[c].prev;
+                    let pd = &self.marks[d].prev;
+                    let qedges = cache.quad_edges[qi];
+                    let mut ev = [0i64; 6];
+                    let mut ep = [0i64; 6];
+                    for k in 0..6 {
+                        let (hid, sgn) = qedges[k];
+                        if sgn != 0 {
+                            let s = sgn as i64;
+                            let h = &self.holds[hid];
+                            ev[k] = s * h.val;
+                            ep[k] = s * h.prev_val;
+                        }
+                    }
+                    let ([fa, fb, fc, fd], j_edges) = algebra.quad_hold_feedback(
+                        [sa, sb, sc, sd],
+                        [pa, pb, pc, pd],
+                        ev,
+                        ep,
+                        axes,
+                    );
+                    if need_d2 {
+                        algebra.accum_diff(&mut net_d2[a], &fa);
+                        algebra.accum_diff(&mut net_d2[b], &fb);
+                        algebra.accum_diff(&mut net_d2[c], &fc);
+                        algebra.accum_diff(&mut net_d2[d], &fd);
+                    }
+                    for k in 0..6 {
+                        let (hid, sgn) = qedges[k];
+                        if sgn != 0 && j_edges[k] != 0 {
+                            self.scratch.hold_curl[hid] -= (sgn as i64) * j_edges[k];
+                        }
+                    }
+                } else if need_d2 {
                     let [fa, fb, fc, fd] = algebra.diff3_feedback([sa, sb, sc, sd], axes);
                     algebra.accum_diff(&mut net_d2[a], &fa);
                     algebra.accum_diff(&mut net_d2[b], &fb);
@@ -1220,9 +1310,23 @@ impl<S: Clone> Fabric<S> {
         let mut next_holds = std::mem::take(&mut self.scratch.next_holds);
         next_holds.clear();
         if hold_dyn {
+            for &u in &cache.scope {
+                let d = self.scratch.hold_div[u];
+                let dp = self.scratch.hold_div_prev[u];
+                self.scratch.hold_div[u] = if d != 0 || dp != 0 {
+                    algebra.hold_divergence(d, dp, axes)
+                } else {
+                    0
+                };
+            }
             next_holds.reserve(cache.pair_holds.len());
             for &(eid, u, v) in &cache.pair_holds {
                 let e = &self.holds[eid];
+                let coupling = HoldCoupling {
+                    curl: self.scratch.hold_curl[eid],
+                    div_grad: self.scratch.hold_div[u] - self.scratch.hold_div[v],
+                    tri_count: self.scratch.hold_tri_cnt[eid],
+                };
                 let nv = algebra.hold_step(
                     &self.marks[u].state,
                     &self.marks[u].prev,
@@ -1230,8 +1334,7 @@ impl<S: Clone> Fabric<S> {
                     &self.marks[v].prev,
                     e.val,
                     e.prev_val,
-                    self.scratch.hold_curl[eid],
-                    self.scratch.hold_tri_cnt[eid],
+                    coupling,
                     axes,
                 );
                 next_holds.push((eid, nv));

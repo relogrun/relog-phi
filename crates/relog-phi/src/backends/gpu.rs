@@ -18,8 +18,8 @@ use std::ffi::c_void;
 use relog_dc::{DistinctionAlgebra, Fabric, HoldId, HoldKind, MarkId};
 
 use crate::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_ISOSPIN, AXIS_S1_PLANAR,
-    AXIS_U1, AXIS_V4, AXIS_WEAK, PhiAlgebra, PhiState,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_S1_PLANAR, AXIS_V4,
+    AXIS_WEAK, PhiAlgebra, PhiState,
 };
 
 const AX_E2: u32 = 1 << 0;
@@ -27,9 +27,8 @@ const AX_E4: u32 = 1 << 1;
 const AX_DAMP: u32 = 1 << 2;
 const AX_V4: u32 = 1 << 3;
 const AX_S1_PLANAR: u32 = 1 << 4;
-const AX_U1: u32 = 1 << 5;
+const AX_EM: u32 = 1 << 5;
 const AX_ELECTRON: u32 = 1 << 6;
-const AX_COULOMB: u32 = 1 << 7;
 const AX_ISOSPIN: u32 = 1 << 8;
 const AX_WEAK: u32 = 1 << 9;
 
@@ -58,7 +57,6 @@ struct PhiGpuParams {
     e_pion_m_q: i32,
     e_v4_q: i32,
     em_ge_q: i32,
-    coul_c2_q: i32,
     coul_damp_q: i32,
     coul_m2_q: i32,
     coul_g_q: i32,
@@ -68,6 +66,7 @@ struct PhiGpuParams {
     iso_well_q: i32,
     iso_bias_q: i32,
     weak_g_q: i32,
+    _pad2: i32,
 }
 
 #[repr(C)]
@@ -120,6 +119,18 @@ struct GpuQuadEntry {
     c: u32,
     d: u32,
     _pad: u32,
+    /// Dense 2-ary hold indices for `[ub, uc, ud, bc, bd, cd]`.
+    h: [u32; 6],
+    /// Orientation signs (`+1`, `-1`, or `0`) for `[u->b, u->c, u->d, b->c, b->d, c->d]`.
+    s: [i32; 6],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct GpuEdgeQuadEntry {
+    /// Other two vertices `(c, d)` ordered so `(u, v, c, d)` is an EVEN permutation of the tetrahedron.
+    c: u32,
+    d: u32,
 }
 
 #[cfg(phi_gpu_native)]
@@ -130,9 +141,8 @@ unsafe extern "C" {
     fn phi_gpu_session_create(
         n_traces: u32,
         n_pairs: u32,
-        has_u1: i32,
+        has_em: i32,
         has_electron: i32,
-        has_coulomb: i32,
         has_isospin: i32,
         deg_in: *const u32,
         pair_off_in: *const u32,
@@ -148,6 +158,9 @@ unsafe extern "C" {
         quad_off_in: *const u32,
         quads_in: *const GpuQuadEntry,
         quads_len: u32,
+        edge_quad_off_in: *const u32,
+        edge_quads_in: *const GpuEdgeQuadEntry,
+        edge_quads_len: u32,
     ) -> *mut c_void;
     fn phi_gpu_session_step(
         handle: *mut c_void,
@@ -248,7 +261,7 @@ pub struct GpuBatch {
     hold_dyn: bool,
     has_e4: bool,
     has_electron: bool,
-    has_coulomb: bool,
+    has_em: bool,
     has_isospin: bool,
     n_traces: usize,
     scope: Vec<MarkId>,
@@ -264,6 +277,8 @@ pub struct GpuBatch {
     edge_tris: Vec<GpuEdgeTriEntry>,
     quad_off: Vec<u32>,
     quads: Vec<GpuQuadEntry>,
+    edge_quad_off: Vec<u32>,
+    edge_quads: Vec<GpuEdgeQuadEntry>,
     q_cur: Vec<i32>,
     q_prev: Vec<i32>,
     qe_cur: Vec<i32>,
@@ -304,7 +319,7 @@ struct TopoFlags {
     hold_dyn: bool,
     has_e4: bool,
     has_electron: bool,
-    has_coulomb: bool,
+    has_em: bool,
     has_isospin: bool,
 }
 
@@ -317,7 +332,7 @@ impl GpuBatch {
             hold_dyn: false,
             has_e4: false,
             has_electron: false,
-            has_coulomb: false,
+            has_em: false,
             has_isospin: false,
             n_traces: 0,
             scope: Vec::new(),
@@ -333,6 +348,8 @@ impl GpuBatch {
             edge_tris: Vec::new(),
             quad_off: Vec::new(),
             quads: Vec::new(),
+            edge_quad_off: Vec::new(),
+            edge_quads: Vec::new(),
             q_cur: Vec::new(),
             q_prev: Vec::new(),
             qe_cur: Vec::new(),
@@ -389,9 +406,8 @@ impl GpuBatch {
             phi_gpu_session_create(
                 self.n_traces as u32,
                 self.pair_hold_ids.len() as u32,
-                i32::from(self.hold_dyn),
+                i32::from(self.has_em),
                 i32::from(self.has_electron),
-                i32::from(self.has_coulomb),
                 i32::from(self.has_isospin),
                 self.deg_of.as_ptr(),
                 self.pair_off.as_ptr(),
@@ -407,6 +423,9 @@ impl GpuBatch {
                 self.quad_off.as_ptr(),
                 self.quads.as_ptr(),
                 self.quads.len() as u32,
+                self.edge_quad_off.as_ptr(),
+                self.edge_quads.as_ptr(),
+                self.edge_quads.len() as u32,
             )
         };
         if handle.is_null() {
@@ -428,7 +447,7 @@ impl GpuBatch {
             hold_dyn,
             has_e4,
             has_electron,
-            has_coulomb,
+            has_em,
             has_isospin,
         } = flags;
         let tv = fabric.topo_version();
@@ -438,7 +457,7 @@ impl GpuBatch {
             && self.hold_dyn == hold_dyn
             && self.has_e4 == has_e4
             && self.has_electron == has_electron
-            && self.has_coulomb == has_coulomb
+            && self.has_em == has_em
             && self.has_isospin == has_isospin
             && !self.scope.is_empty()
         {
@@ -455,7 +474,7 @@ impl GpuBatch {
         self.hold_dyn = hold_dyn;
         self.has_e4 = has_e4;
         self.has_electron = has_electron;
-        self.has_coulomb = has_coulomb;
+        self.has_em = has_em;
         self.has_isospin = has_isospin;
         self.n_traces = n;
         self.scope.clear();
@@ -675,17 +694,31 @@ impl GpuBatch {
             self.edge_tri_off.resize(n_pairs + 1, 0);
         }
 
-        // Build 4-ary vertex-to-tet gather CSR (`quad_off`, `quads`) with even-oriented triplets.
+        // Build 4-ary vertex-to-tet gather CSR (`quad_off`, `quads`) with even-oriented triplets
+        // and oriented 6-edge indices, plus edge-to-tet gather CSR (`edge_quad_off`, `edge_quads`).
         self.quad_off.clear();
         self.quad_off.resize(n + 1, 0);
         self.quads.clear();
-        if has_coulomb && !cache.quad_holds.is_empty() {
+        self.edge_quad_off.clear();
+        self.edge_quads.clear();
+        if has_em && !cache.quad_holds.is_empty() {
             let mut qdeg = vec![0u32; n];
-            for &(_, [a, b, c, d]) in &cache.quad_holds {
+            let mut eqdeg = vec![0u32; n_pairs];
+            for (qi, &(_, [a, b, c, d])) in cache.quad_holds.iter().enumerate() {
                 qdeg[a] += 1;
                 qdeg[b] += 1;
                 qdeg[c] += 1;
                 qdeg[d] += 1;
+                if let Some(qedges) = cache.quad_edges.get(qi) {
+                    for &(eid, sgn) in qedges {
+                        if sgn != 0 {
+                            let dense = hold_to_dense[eid];
+                            if dense != u32::MAX {
+                                eqdeg[dense as usize] += 1;
+                            }
+                        }
+                    }
+                }
             }
             for u in 0..n {
                 self.quad_off[u + 1] = self.quad_off[u] + qdeg[u];
@@ -693,40 +726,102 @@ impl GpuBatch {
             let total_q = self.quad_off[n] as usize;
             self.quads.resize(total_q, GpuQuadEntry::default());
             let mut qcur = self.quad_off[..n].to_vec();
-            for &(_, [a, b, c, d]) in &cache.quad_holds {
-                let ia = qcur[a] as usize;
-                qcur[a] += 1;
-                self.quads[ia] = GpuQuadEntry {
-                    b: b as u32,
-                    c: c as u32,
-                    d: d as u32,
-                    _pad: 0,
-                };
-                let ib = qcur[b] as usize;
-                qcur[b] += 1;
-                self.quads[ib] = GpuQuadEntry {
-                    b: c as u32,
-                    c: a as u32,
-                    d: d as u32,
-                    _pad: 0,
-                };
-                let ic = qcur[c] as usize;
-                qcur[c] += 1;
-                self.quads[ic] = GpuQuadEntry {
-                    b: a as u32,
-                    c: b as u32,
-                    d: d as u32,
-                    _pad: 0,
-                };
-                let id = qcur[d] as usize;
-                qcur[d] += 1;
-                self.quads[id] = GpuQuadEntry {
-                    b: b as u32,
-                    c: a as u32,
-                    d: c as u32,
-                    _pad: 0,
-                };
+
+            self.edge_quad_off.resize(n_pairs + 1, 0);
+            for h in 0..n_pairs {
+                self.edge_quad_off[h + 1] = self.edge_quad_off[h] + eqdeg[h];
             }
+            let total_eq = self.edge_quad_off[n_pairs] as usize;
+            self.edge_quads.resize(total_eq, GpuEdgeQuadEntry::default());
+            let mut eqcur = self.edge_quad_off[..n_pairs].to_vec();
+
+            const BASE_PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+            // Remaining vertex pairs `(c, d)` such that `(v_i, v_j, c, d)` is an EVEN permutation of `(0,1,2,3)`.
+            const EDGE_EVEN_REM: [(usize, usize); 6] = [(2, 3), (3, 1), (1, 2), (0, 3), (2, 0), (0, 1)];
+
+            for (qi, &(_, verts)) in cache.quad_holds.iter().enumerate() {
+                let qedges = cache
+                    .quad_edges
+                    .get(qi)
+                    .copied()
+                    .unwrap_or([(0, 0); 6]);
+                let lookup_edge = |p_idx: usize, q_idx: usize| -> (u32, i32) {
+                    let (lo, hi, flip) = if p_idx < q_idx {
+                        (p_idx, q_idx, 1i32)
+                    } else {
+                        (q_idx, p_idx, -1i32)
+                    };
+                    let slot = match (lo, hi) {
+                        (0, 1) => 0,
+                        (0, 2) => 1,
+                        (0, 3) => 2,
+                        (1, 2) => 3,
+                        (1, 3) => 4,
+                        _ => 5,
+                    };
+                    let (eid, sgn) = qedges[slot];
+                    if sgn == 0 {
+                        return (0, 0);
+                    }
+                    let dense = hold_to_dense[eid];
+                    if dense == u32::MAX {
+                        (0, 0)
+                    } else {
+                        (dense, flip * (sgn as i32))
+                    }
+                };
+                // 4 even permutations placing each vertex in slot 0:
+                let even_perms: [[usize; 4]; 4] = [
+                    [0, 1, 2, 3],
+                    [1, 2, 0, 3],
+                    [2, 0, 1, 3],
+                    [3, 1, 0, 2],
+                ];
+                for perm in even_perms {
+                    let u = verts[perm[0]];
+                    let mut h_arr = [0u32; 6];
+                    let mut s_arr = [0i32; 6];
+                    for (ei, &(i, j)) in BASE_PAIRS.iter().enumerate() {
+                        let (dh, ds) = lookup_edge(perm[i], perm[j]);
+                        h_arr[ei] = dh;
+                        s_arr[ei] = ds;
+                    }
+                    let slot = qcur[u] as usize;
+                    qcur[u] += 1;
+                    self.quads[slot] = GpuQuadEntry {
+                        b: verts[perm[1]] as u32,
+                        c: verts[perm[2]] as u32,
+                        d: verts[perm[3]] as u32,
+                        _pad: 0,
+                        h: h_arr,
+                        s: s_arr,
+                    };
+                }
+                // Edge-to-tet gather entries for `J_Q` in `phi_step_holds`:
+                for (ei, &(eid, sgn)) in qedges.iter().enumerate() {
+                    if sgn == 0 {
+                        continue;
+                    }
+                    let dense = hold_to_dense[eid];
+                    if dense == u32::MAX {
+                        continue;
+                    }
+                    let (rc, rd) = EDGE_EVEN_REM[ei];
+                    let (vc, vd) = if sgn > 0 {
+                        (verts[rc], verts[rd])
+                    } else {
+                        (verts[rd], verts[rc])
+                    };
+                    let idx = eqcur[dense as usize] as usize;
+                    eqcur[dense as usize] += 1;
+                    self.edge_quads[idx] = GpuEdgeQuadEntry {
+                        c: vc as u32,
+                        d: vd as u32,
+                    };
+                }
+            }
+        } else if has_em {
+            self.edge_quad_off.resize(n_pairs + 1, 0);
         }
     }
 
@@ -773,8 +868,8 @@ impl GpuBatch {
     /// Designed for detector / sensor loops (`exp_10`, `exp_11`, future resonator telemetry)
     /// where `relog-dc` `HoldKind::Latent` or read-only probes inspect only a small subset of traces
     /// on each tick while the full `N`-trace field stays resident in GPU VRAM.
-    /// Falls back transparently to full sync whenever `AXIS_ELECTRON`/`AXIS_COULOMB`/`AXIS_ISOSPIN`
-    /// are active or to CPU `Fabric::step_regime` when no GPU is available.
+    /// Falls back transparently to full sync whenever `AXIS_ELECTRON`/`AXIS_ISOSPIN` or 4-ary EM
+    /// charges are active, or to CPU `Fabric::step_regime` when no GPU is available.
     pub fn step_n_resident_watch(
         &mut self,
         fabric: &mut Fabric<PhiState>,
@@ -810,7 +905,7 @@ impl GpuBatch {
         let has_latent_holds = fabric.active_latent_hold_count(regime) > 0;
 
         let hold_dyn = algebra.enable_hold_dynamics(&spec.active_axes);
-        let has_coulomb = spec.active_axes.contains(&AXIS_COULOMB);
+        let has_em = spec.active_axes.contains(&AXIS_EM);
         let max_k = algebra
             .max_active_arity(&spec.active_axes)
             .max(if hold_dyn { 3 } else { 2 });
@@ -821,7 +916,7 @@ impl GpuBatch {
             && !spec.record_remainders
             && !has_fold_watchers
             && !has_latent_holds
-            && (max_k <= 3 || (max_k == 4 && has_coulomb));
+            && (max_k <= 3 || (max_k == 4 && has_em));
 
         if !gpu_eligible {
             self.state_resident = false;
@@ -840,7 +935,7 @@ impl GpuBatch {
             && self.hold_dyn == hold_dyn
             && self.has_e4 == has_e4
             && self.has_electron == has_electron
-            && self.has_coulomb == has_coulomb
+            && self.has_em == has_em
             && self.has_isospin == has_isospin
             && !self.scope.is_empty();
         if !already_synced {
@@ -863,7 +958,7 @@ impl GpuBatch {
                     hold_dyn,
                     has_e4,
                     has_electron,
-                    has_coulomb,
+                    has_em,
                     has_isospin,
                 },
             );
@@ -897,7 +992,7 @@ impl GpuBatch {
             self.qe_cur.resize(n * 4, 0);
             self.qe_prev.resize(n * 4, 0);
         }
-        if has_coulomb {
+        if has_em {
             self.phi_cur.resize(n, 0);
             self.phi_prev.resize(n, 0);
         }
@@ -933,7 +1028,7 @@ impl GpuBatch {
                         self.qe_cur[off..off + 4].copy_from_slice(&qec);
                         self.qe_prev[off..off + 4].copy_from_slice(&qep);
                     }
-                    if has_coulomb {
+                    if has_em {
                         self.phi_cur[u] = mk.state.phi;
                         self.phi_prev[u] = mk.prev.phi;
                     }
@@ -959,16 +1054,19 @@ impl GpuBatch {
                 AXIS_DAMP => axis_mask |= AX_DAMP,
                 AXIS_V4 => axis_mask |= AX_V4,
                 AXIS_S1_PLANAR => axis_mask |= AX_S1_PLANAR,
-                AXIS_U1 => axis_mask |= AX_U1,
+                AXIS_EM => axis_mask |= AX_EM,
                 AXIS_ELECTRON => axis_mask |= AX_ELECTRON,
-                AXIS_COULOMB => axis_mask |= AX_COULOMB,
                 AXIS_ISOSPIN => axis_mask |= AX_ISOSPIN,
                 AXIS_WEAK => axis_mask |= AX_WEAK,
                 _ => {}
             }
         }
 
-        let use_subset = watch_traces.is_some() && !has_electron && !has_coulomb && !has_isospin;
+        let use_subset = watch_traces.is_some()
+            && !has_electron
+            && !has_isospin
+            && algebra.coul_g_q == 0
+            && algebra.coul_f_q == 0;
         let full_download = !use_subset;
 
         #[cfg(phi_gpu_native)]
@@ -992,7 +1090,6 @@ impl GpuBatch {
                 e_pion_m_q: algebra.e_pion_m_q,
                 e_v4_q: algebra.e_v4_q,
                 em_ge_q: algebra.em_ge_q,
-                coul_c2_q: algebra.coul_c2_q,
                 coul_damp_q: algebra.coul_damp_q,
                 coul_m2_q: algebra.coul_m2_q,
                 coul_g_q: algebra.coul_g_q,
@@ -1002,6 +1099,7 @@ impl GpuBatch {
                 iso_well_q: algebra.iso_well_q,
                 iso_bias_q: algebra.iso_bias_q,
                 weak_g_q: algebra.weak_g_q,
+                _pad2: 0,
             };
             unsafe {
                 let qe_cur_ptr = if has_electron {
@@ -1014,12 +1112,12 @@ impl GpuBatch {
                 } else {
                     std::ptr::null_mut()
                 };
-                let phi_cur_ptr = if has_coulomb {
+                let phi_cur_ptr = if has_em {
                     self.phi_cur.as_mut_ptr()
                 } else {
                     std::ptr::null_mut()
                 };
-                let phi_prev_ptr = if has_coulomb {
+                let phi_prev_ptr = if has_em {
                     self.phi_prev.as_mut_ptr()
                 } else {
                     std::ptr::null_mut()
@@ -1123,7 +1221,8 @@ impl GpuBatch {
             }
             let nwt = self.watch_trace_ids.len();
             let nwp = self.watch_pair_dense.len();
-            if trace_dyn {
+            let read_q = (axis_mask & AX_E2) != 0;
+            if read_q {
                 self.watch_q_cur.resize(nwt * 4, 0);
                 self.watch_q_prev.resize(nwt * 4, 0);
             }
@@ -1136,15 +1235,15 @@ impl GpuBatch {
                 let sub_rc = unsafe {
                     phi_gpu_session_read_subset(
                         self.session,
-                        i32::from(trace_dyn),
+                        i32::from(read_q),
                         self.watch_trace_ids.as_ptr(),
                         nwt as u32,
-                        if trace_dyn {
+                        if read_q {
                             self.watch_q_cur.as_mut_ptr()
                         } else {
                             std::ptr::null_mut()
                         },
-                        if trace_dyn {
+                        if read_q {
                             self.watch_q_prev.as_mut_ptr()
                         } else {
                             std::ptr::null_mut()
@@ -1171,7 +1270,7 @@ impl GpuBatch {
                     return false;
                 }
             }
-            if trace_dyn {
+            if read_q {
                 for (i, &u_u32) in self.watch_trace_ids.iter().enumerate() {
                     let u = u_u32 as usize;
                     let off = i * 4;
@@ -1245,7 +1344,7 @@ impl GpuBatch {
                     fabric.marks[u].prev.qe = qep;
                     fabric.marks[u].state.qe = qec;
                 }
-                if has_coulomb {
+                if has_em {
                     fabric.marks[u].prev.phi = self.phi_prev[u];
                     fabric.marks[u].state.phi = self.phi_cur[u];
                 }

@@ -157,7 +157,7 @@ fn exp_12d_bell_from_soliton_annihilation() {
             pion_m_q: 8,
             keep_bulk_q: 4_070,
             em_c2_q: 192,
-            em_g_q: 256,
+            em_g_q: 64,
             evolve_ticks: 130,
             runs_per_setting: 45,
             pairs_per_run: 12,

@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use relog_dc::{HoldKind, MarkId, MarkKind, RegimeSpec};
 use relog_phi::core::algebra::{
-    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_U1, AXIS_V4, PhiAlgebra, PhiState, Q_R, project_s3, q_mul_s3,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_EM, AXIS_V4, PhiAlgebra, PhiState, Q_R, project_s3, q_mul_s3,
 };
 use relog_phi::core::gpu::{GpuBatch, gpu_backend_name, gpu_device_name};
 use relog_phi::core::space::{GraphConfig, PhiSpace};
@@ -385,7 +385,7 @@ pub fn run_bell_scene(opts: &CliOpts) {
     let reg = space.fabric.add_regime(
         RegimeSpec {
             tag: 117,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),

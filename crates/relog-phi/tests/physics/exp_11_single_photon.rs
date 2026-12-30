@@ -105,7 +105,7 @@ fn exp_11c_hydrogen_atom_photoelectric_threshold_and_linear_slope() {
             work_fn: 580,
             kick_scale: 80_000,
             relax_ticks: 25,
-            evolve_ticks: 165,
+            evolve_ticks: 215,
         };
         let r = run_atom_photoelectric(&cfg);
         println!(

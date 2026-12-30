@@ -224,6 +224,17 @@ pub struct Projection {
     pub magnitude: i64,
 }
 
+/// Oriented coboundary/boundary neighborhood couplings delivered to `hold_step` on a 2-ary hold
+/// `⟨u, v⟩`: upper 3-ary curvature (`curl = δ₂ hold_curvature(d₁ A)`), lower 1-ary divergence
+/// gradient (`div_grad = (d₀ hold_divergence(δ₁ A))_{u→v} = sdiv(u) - sdiv(v)`), and incident
+/// 3-ary hold count. All signed fields negate under edge reversal `(u, v) -> (v, u)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HoldCoupling {
+    pub curl: i64,
+    pub div_grad: i64,
+    pub tri_count: usize,
+}
+
 /// Discrete, integer-only first-class `Diff` algebra supplied by a projection (`relog-dc v0.1.0`).
 ///
 /// The algebra does not traverse neighbors or holds: `Fabric` performs all `k = 2, 3, 4, …`
@@ -295,6 +306,14 @@ pub trait DistinctionAlgebra<S: Clone> {
         flux
     }
 
+    /// Transform/scale a 0-ary trace divergence `(div, div_prev)` (`div = ∑_{u→v} A - ∑_{v→u} A`)
+    /// before taking the exact discrete gradient `div_grad = scaled_div(u) - scaled_div(v)` on
+    /// every 2-ary hold `⟨u, v⟩`. Integer rounding at the trace preserves exact discrete
+    /// `curl(grad div) == 0` bit-for-bit. Defaults to `0` (disabled unless overridden).
+    fn hold_divergence(&self, _div: i64, _div_prev: i64, _axes: &[AxisId]) -> i64 {
+        0
+    }
+
     /// Optional 3-ary hold-backreaction current `[j_ab, j_bc, j_ca]` along the 3 oriented
     /// boundary 2-ary holds `(a -> b, b -> c, c -> a)` of a 3-ary hold `(a, b, c)`.
     /// Balances `diff2` dependence on `hold_val` so coupled higher-order dynamics conserve both
@@ -309,8 +328,9 @@ pub trait DistinctionAlgebra<S: Clone> {
     }
 
     /// Local retention-aware update of an oriented 2-ary hold `⟨u, v⟩` (`val`, `prev_val`)
-    /// given endpoint trace states, accumulated triangle curvature `net_curl`, and incident
-    /// triangle count `tri_count`. Must be odd under reversal `(u,v,+val,+prev,+curl) -> (v,u,-val,-prev,-curl)`.
+    /// given endpoint trace states and accumulated Hodge couplings (`curl = δ₂ hold_curvature(d₁ A)`,
+    /// `div_grad = d₀ hold_divergence(δ₁ A)`). Must be odd under reversal
+    /// `(u, v, +val, +prev, +curl, +div_grad) -> (v, u, -val, -prev, -curl, -div_grad)`.
     #[allow(clippy::too_many_arguments)]
     fn hold_step(
         &self,
@@ -320,8 +340,7 @@ pub trait DistinctionAlgebra<S: Clone> {
         _v_prev: &S,
         val: i64,
         _prev_val: i64,
-        _net_curl: i64,
-        _tri_count: usize,
+        _coupling: HoldCoupling,
         _axes: &[AxisId],
     ) -> i64 {
         val
@@ -370,6 +389,27 @@ pub trait DistinctionAlgebra<S: Clone> {
     fn diff3_feedback(&self, _states: [&S; 4], _axes: &[AxisId]) -> [Self::Diff; 4] {
         let z = self.zero_diff();
         [z.clone(), z.clone(), z.clone(), z]
+    }
+
+    /// Optional performance hint: whether `quad_hold_feedback` exchanges retention-aware feedback
+    /// and 6 boundary 2-ary hold currents `[ab, ac, ad, bc, bd, cd]` on 4-ary holds under `axes`.
+    fn enable_quad_hold_feedback(&self, _axes: &[AxisId]) -> bool {
+        false
+    }
+
+    /// Optional retention- and edge-aware 4-ary hold feedback on `[a, b, c, d]` with boundary
+    /// 2-ary holds ordered `[ab, ac, ad, bc, bd, cd]`. Returns `(trace_diffs, edge_currents)`.
+    /// Must vanish on stationary rest, permute equivariantly under even permutations, and
+    /// antisymmetrically under odd permutations. Defaults to `(diff3_feedback, [0; 6])`.
+    fn quad_hold_feedback(
+        &self,
+        states: [&S; 4],
+        _prev_states: [&S; 4],
+        _edge_vals: [i64; 6],
+        _edge_prev: [i64; 6],
+        axes: &[AxisId],
+    ) -> ([Self::Diff; 4], [i64; 6]) {
+        (self.diff3_feedback(states, axes), [0; 6])
     }
 
     /// Optional performance hint: highest holding arity (`k >= 2`) active under `axes`.
@@ -678,12 +718,22 @@ where
         if algebra.hold_curvature(0, 0, axes) != 0 {
             return Err("hold_curvature(0, 0) must be 0".to_string());
         }
+        if algebra.hold_divergence(0, 0, axes) != 0 {
+            return Err("hold_divergence(0, 0) must be 0".to_string());
+        }
         for (flux, fprev) in [(1i64, 0i64), (17, 5), (1024, 900), (65_536, 40_000)] {
             let fp = algebra.hold_curvature(flux, fprev, axes);
             let fm = algebra.hold_curvature(-flux, -fprev, axes);
             if fp != -fm {
                 return Err(format!(
                     "hold_curvature antisymmetry violated at flux=({flux},{fprev}): {fp} != -{fm}"
+                ));
+            }
+            let dp = algebra.hold_divergence(flux, fprev, axes);
+            let dm = algebra.hold_divergence(-flux, -fprev, axes);
+            if dp != -dm {
+                return Err(format!(
+                    "hold_divergence antisymmetry violated at div=({flux},{fprev}): {dp} != -{dm}"
                 ));
             }
         }
@@ -701,8 +751,34 @@ where
                         "diff1_on_hold magnitude reversal violated on ({i},{j}): {mab} != {mba}"
                     ));
                 }
-                let fwd = algebra.hold_step(a, a, b, b, 300, 120, 45, 5, axes);
-                let rev = algebra.hold_step(b, b, a, a, -300, -120, -45, 5, axes);
+                let fwd = algebra.hold_step(
+                    a,
+                    a,
+                    b,
+                    b,
+                    300,
+                    120,
+                    HoldCoupling {
+                        curl: 45,
+                        div_grad: 28,
+                        tri_count: 5,
+                    },
+                    axes,
+                );
+                let rev = algebra.hold_step(
+                    b,
+                    b,
+                    a,
+                    a,
+                    -300,
+                    -120,
+                    HoldCoupling {
+                        curl: -45,
+                        div_grad: -28,
+                        tri_count: 5,
+                    },
+                    axes,
+                );
                 if fwd != -rev {
                     return Err(format!(
                         "hold_step orientation antisymmetry violated on ({i},{j}): {fwd} != -{rev}"
@@ -764,6 +840,74 @@ where
             if sum != z {
                 return Err(format!(
                     "diff3_feedback odd-transposition antisymmetry violated at slot {idx}: {sum:?}"
+                ));
+            }
+        }
+        if algebra.enable_hold_dynamics(axes) && algebra.enable_quad_hold_feedback(axes) {
+            let rest_q = algebra.quad_hold_feedback(
+                [a, a, a, a],
+                [a, a, a, a],
+                [0; 6],
+                [0; 6],
+                axes,
+            );
+            if rest_q.0 != [z.clone(), z.clone(), z.clone(), z.clone()] || rest_q.1 != [0; 6] {
+                return Err(format!("quad_hold_feedback rest axiom violated: {rest_q:?}"));
+            }
+            let prev_s = [b, c, d, a];
+            let ev = [120, -85, 43, -61, 97, -34];
+            let ep = [100, -70, 50, -55, 80, -30];
+            let (qf0, qj0) = algebra.quad_hold_feedback([a, b, c, d], prev_s, ev, ep, axes);
+            // Even permutation `(a, b, c, d) -> (b, c, a, d)`:
+            // edges `[bc, ba, bd, ca, cd, ad] = [e3, -e0, e4, -e1, e5, e2]`.
+            let ev_even = [ev[3], -ev[0], ev[4], -ev[1], ev[5], ev[2]];
+            let ep_even = [ep[3], -ep[0], ep[4], -ep[1], ep[5], ep[2]];
+            let (qf_e, qj_e) = algebra.quad_hold_feedback(
+                [b, c, a, d],
+                [prev_s[1], prev_s[2], prev_s[0], prev_s[3]],
+                ev_even,
+                ep_even,
+                axes,
+            );
+            let exp_je = [qj0[3], -qj0[0], qj0[4], -qj0[1], qj0[5], qj0[2]];
+            if qf_e != [qf0[1].clone(), qf0[2].clone(), qf0[0].clone(), qf0[3].clone()]
+                || qj_e != exp_je
+            {
+                return Err(format!(
+                    "quad_hold_feedback even-permutation equivariance violated: {qj_e:?} vs {exp_je:?}"
+                ));
+            }
+            // Odd transposition `(a, b, c, d) -> (a, b, d, c)`:
+            // edges `[ab, ad, ac, bd, bc, dc] = [e0, e2, e1, e4, e3, -e5]`,
+            // and tet orientation flips sign on both trace feedback and edge currents.
+            let ev_odd = [ev[0], ev[2], ev[1], ev[4], ev[3], -ev[5]];
+            let ep_odd = [ep[0], ep[2], ep[1], ep[4], ep[3], -ep[5]];
+            let (qf_o, qj_o) = algebra.quad_hold_feedback(
+                [a, b, d, c],
+                [prev_s[0], prev_s[1], prev_s[3], prev_s[2]],
+                ev_odd,
+                ep_odd,
+                axes,
+            );
+            let exp_jo = [-qj0[0], -qj0[2], -qj0[1], -qj0[4], -qj0[3], qj0[5]];
+            let qpairs = [
+                (&qf0[0], &qf_o[0]),
+                (&qf0[1], &qf_o[1]),
+                (&qf0[2], &qf_o[3]),
+                (&qf0[3], &qf_o[2]),
+            ];
+            for (idx, (p, q)) in qpairs.iter().enumerate() {
+                let mut sum = (*p).clone();
+                algebra.accum_diff(&mut sum, q);
+                if sum != z {
+                    return Err(format!(
+                        "quad_hold_feedback odd-transposition trace antisymmetry violated at slot {idx}: {sum:?}"
+                    ));
+                }
+            }
+            if qj_o != exp_jo {
+                return Err(format!(
+                    "quad_hold_feedback odd-transposition edge antisymmetry violated: {qj_o:?} vs {exp_jo:?}"
                 ));
             }
         }

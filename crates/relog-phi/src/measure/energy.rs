@@ -247,6 +247,76 @@ pub fn em_energy_fabric(fabric: &Fabric<PhiState>, em_c2_q: i32) -> (i64, i64) {
     (he, hb)
 }
 
+/// Symplectic longitudinal Lorenz-gauge energy `H_div = (c_φ² / 2 Q_SCALE) ∑_u (div A)(t)·(div A)(t-1)`.
+///
+/// Identically `0` for pure transverse (`div A == 0`) electromagnetic waves, and completes the
+/// exact Störmer–Verlet shadow Hamiltonian `H_E + H_B + H_div` for general coupled `AXIS_EM` waves.
+pub fn em_div_energy_fabric(fabric: &Fabric<PhiState>, em_c2_q: i32) -> i64 {
+    if em_c2_q <= 0 {
+        return 0;
+    }
+    let c2_div = div_round_i64(em_c2_q as i64, 4) as i128;
+    let n = fabric.marks.len();
+    let mut div_cur = vec![0i128; n];
+    let mut div_prev = vec![0i128; n];
+    for h in &fabric.holds {
+        if h.active && h.kind == HoldKind::Link && h.members.len() == 2 {
+            let (u, v) = (h.members[0], h.members[1]);
+            div_cur[u] += h.val as i128;
+            div_cur[v] -= h.val as i128;
+            div_prev[u] += h.prev_val as i128;
+            div_prev[v] -= h.prev_val as i128;
+        }
+    }
+    let mut sum = 0i128;
+    for u in 0..n {
+        sum += div_cur[u] * div_prev[u];
+    }
+    (((c2_div * sum) / (2 * Q_SCALE as i128)) >> 12) as i64
+}
+
+/// Find an active 3-ary triangle hold `(u, v, w)` containing edge `(u, v)`.
+pub fn find_triangle_on_edge(
+    fabric: &Fabric<PhiState>,
+    u: MarkId,
+    v: MarkId,
+) -> Option<[MarkId; 3]> {
+    for &hid in &fabric.incident[u] {
+        let h = &fabric.holds[hid];
+        if h.active && h.kind == HoldKind::Link && h.members.len() == 3 && h.members.contains(&v) {
+            let w = h
+                .members
+                .iter()
+                .copied()
+                .find(|&m| m != u && m != v)?;
+            return Some([u, v, w]);
+        }
+    }
+    None
+}
+
+/// Excite an exact divergence-free (`div A == 0`, `div E == 0` to `0` bits) closed 3-edge
+/// transverse electromagnetic loop around triangle `[a, b, c]` via initial retention kick `kick`.
+pub fn kick_triangle_loop(fabric: &mut Fabric<PhiState>, tri: [MarkId; 3], kick: i64) {
+    let [a, b, c] = tri;
+    for &(x, y) in &[(a, b), (b, c), (c, a)] {
+        if let Some((eid, sgn)) = fabric.find_oriented_pair_hold(x, y) {
+            fabric.holds[eid].prev_val -= sgn * kick;
+        }
+    }
+}
+
+/// Inject an exact divergence-free (`div J == 0`) closed-loop current increment `j` into `A_e`
+/// around triangle `[a, b, c]` (used by monochromatic transverse wave emitters).
+pub fn inject_triangle_loop_j(fabric: &mut Fabric<PhiState>, tri: [MarkId; 3], j: i64) {
+    let [a, b, c] = tri;
+    for &(x, y) in &[(a, b), (b, c), (c, a)] {
+        if let Some((eid, sgn)) = fabric.find_oriented_pair_hold(x, y) {
+            fabric.holds[eid].val += sgn * j;
+        }
+    }
+}
+
 /// Symplectic on-site potential energies `(E_π, E_V4)` matching `PhiAlgebra::apply_step`
 /// on `AXIS_V4` (using the exact `M_u = 2 * deg(u) / Q_R` Hamiltonian mass matrix and
 /// half-step midpoint averaging `(V(cur) + V(prev)) / 2` for Störmer–Verlet consistency).

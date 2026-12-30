@@ -6,7 +6,7 @@
 //! - Wave / soliton inertia comes directly from `relog-dc` retention (`cur.q - prev.q`),
 //!   with no separate velocity vector in `PhiState`.
 
-use relog_dc::{AxisId, DistinctionAlgebra, FoldSummary, Projection, Remainder};
+use relog_dc::{AxisId, DistinctionAlgebra, FoldSummary, HoldCoupling, Projection, Remainder};
 
 pub use crate::core::math::*;
 pub use crate::core::state::*;
@@ -240,6 +240,9 @@ fn step_s3_fiber(
         };
     }
     let vt = project_tangent(vu, cur_q);
+    if vt == [0, 0, 0, 0] && axes.contains(&AXIS_EM) && !axes.contains(&AXIS_S1_PLANAR) {
+        return cur_q;
+    }
     let mut raw = [
         q[0] + vt[0] as i64,
         q[1] + vt[1] as i64,
@@ -254,6 +257,213 @@ fn step_s3_fiber(
 }
 
 
+
+#[inline]
+fn signed_cof3_quad(q: [[i64; 4]; 4]) -> [[i128; 4]; 4] {
+    let mut c = [[0i128; 4]; 4];
+    if !(q[1] == q[2] || q[1] == q[3] || q[2] == q[3]) {
+        c[0] = cof3_i128(q[1], q[2], q[3]);
+    }
+    if !(q[0] == q[2] || q[0] == q[3] || q[2] == q[3]) {
+        let r = cof3_i128(q[0], q[2], q[3]);
+        c[1] = [-r[0], -r[1], -r[2], -r[3]];
+    }
+    if !(q[0] == q[1] || q[0] == q[3] || q[1] == q[3]) {
+        c[2] = cof3_i128(q[0], q[1], q[3]);
+    }
+    if !(q[0] == q[1] || q[0] == q[2] || q[1] == q[2]) {
+        let r = cof3_i128(q[0], q[1], q[2]);
+        c[3] = [-r[0], -r[1], -r[2], -r[3]];
+    }
+    c
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn quad_em_layer(
+    cur_q: [[i32; 4]; 4],
+    prev_q: [[i32; 4]; 4],
+    phi_sum: i128,
+    ac_sum: [i128; 4],
+    adot_sum: [i128; 4],
+    q_sign: i128,
+    q_frac: i128,
+    coul_g_q: i32,
+    coul_f_q: i32,
+    compute_f_iso: bool,
+) -> (i64, [i64; 6], [[i64; 4]; 4], i64) {
+    let all_same_cur = cur_q[0] == cur_q[1] && cur_q[1] == cur_q[2] && cur_q[2] == cur_q[3];
+    let all_same_prev = prev_q[0] == prev_q[1] && prev_q[1] == prev_q[2] && prev_q[2] == prev_q[3];
+    if all_same_cur && all_same_prev && cur_q[0] == prev_q[0] {
+        return (0, [0; 6], [[0; 4]; 4], 0);
+    }
+
+    let q: [[i64; 4]; 4] = cur_q.map(|s| s.map(|x| x as i64));
+    let p: [[i64; 4]; 4] = prev_q.map(|s| s.map(|x| x as i64));
+    let mut m = [[0i64; 4]; 4];
+    let mut v = [[0i64; 4]; 4];
+    let mut any_vel = false;
+    for i in 0..4 {
+        for c in 0..4 {
+            m[i][c] = q[i][c] + p[i][c];
+            v[i][c] = q[i][c] - p[i][c];
+            if v[i][c] != 0 {
+                any_vel = true;
+            }
+        }
+    }
+
+    let cofs_cur = signed_cof3_quad(q);
+    let det_cur: i128 = if cur_q[0] == cur_q[1]
+        || cur_q[0] == cur_q[2]
+        || cur_q[0] == cur_q[3]
+        || cofs_cur[0] == [0i128; 4]
+    {
+        0
+    } else {
+        (q[0][0] as i128) * cofs_cur[0][0]
+            + (q[0][1] as i128) * cofs_cur[0][1]
+            + (q[0][2] as i128) * cofs_cur[0][2]
+            + (q[0][3] as i128) * cofs_cur[0][3]
+    };
+    let rho_raw = div_round_i128(det_cur, 1i128 << 48);
+    let rho = div_round_i128(q_sign * rho_raw * q_frac, Q_R as i128) as i64;
+
+    let any_a = ac_sum != [0; 4] || adot_sum != [0; 4];
+    let need_m = any_vel || (coul_f_q != 0 && any_a);
+    let cofs_m = if need_m {
+        signed_cof3_quad(m)
+    } else {
+        [[0i128; 4]; 4]
+    };
+
+    // Outward topological flux across each face `k` (`F_k = s_k · (v_a + v_b + v_c) · cof3(m_a, m_b, m_c)`).
+    // Note `cofs_m[k]` already includes `s_k = (-1)^k` and factor `8` from `m = q + p = 2 * mid`.
+    const FACE_VERTS: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+    let mut f_flux = [0i128; 4];
+    if any_vel {
+        for k in 0..4 {
+            let [a, b, cc] = FACE_VERTS[k];
+            let mut wk = [0i128; 4];
+            for c in 0..4 {
+                wk[c] = (v[a][c] + v[b][c] + v[cc][c]) as i128;
+            }
+            f_flux[k] = wk[0] * cofs_m[k][0]
+                + wk[1] * cofs_m[k][1]
+                + wk[2] * cofs_m[k][2]
+                + wk[3] * cofs_m[k][3];
+        }
+    }
+
+    // Exact primal edge current `J_{i->j} = (F_i - F_j) / 3` satisfying `div(J)_u = -Δ_t ρ_u`.
+    const EDGE_PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+    let mut j_edges = [0i64; 6];
+    if any_vel && coul_g_q != 0 && q_frac != 0 {
+        let den_j = 3i128 * (Q_SCALE as i128) * (Q_R as i128) * (1i128 << 51);
+        for (ei, &(i, j)) in EDGE_PAIRS.iter().enumerate() {
+            let df = f_flux[i] - f_flux[j];
+            if df != 0 {
+                let num = q_sign * q_frac * (coul_g_q as i128) * df;
+                j_edges[ei] = div_round_i128(num, den_j) as i64;
+            }
+        }
+    }
+
+    let mut fc = [[0i64; 4]; 4];
+    let mut f_iso = 0i64;
+    if coul_f_q != 0 {
+        if compute_f_iso {
+            let mut fi_acc = 0i128;
+            if phi_sum != 0 && rho_raw != 0 {
+                fi_acc -= div_round_i128(phi_sum * rho_raw, 4 * (Q_R as i128));
+            }
+            if any_vel && ac_sum != [0; 4] {
+                let mut af = 0i128;
+                for k in 0..4 {
+                    af += ac_sum[k] * f_flux[k];
+                }
+                if af != 0 {
+                    fi_acc += div_round_i128(af, 12i128 * (Q_R as i128) * (1i128 << 51));
+                }
+            }
+            f_iso = fi_acc as i64;
+        }
+
+        if q_frac != 0 {
+            let mut fc_num = [[0i128; 4]; 4];
+            // 1. Static scalar potential force `-q * phi_sum * cof_cur[m]`.
+            // Scaled by `3 * 8 = 24` to share the exact `3 * 2^51` denominator with `A`-forces.
+            let phi_w = q_sign * div_round_i128(phi_sum * q_frac, Q_R as i128);
+            if phi_w != 0 {
+                for m_idx in 0..4 {
+                    if cofs_cur[m_idx] != [0i128; 4] {
+                        for c in 0..4 {
+                            fc_num[m_idx][c] -= 24i128 * phi_w * cofs_cur[m_idx][c];
+                        }
+                    }
+                }
+            }
+
+            // 2. Inductive electric force (`-q * ∂_t A`) and magnetic Lorentz force (`q * v × B`).
+            if any_a {
+                for k in 0..4 {
+                    let [a, b, cc] = FACE_VERTS[k];
+                    let sgn: i128 = if k % 2 == 0 { 1 } else { -1 };
+                    let adot_w = q_sign * div_round_i128(adot_sum[k] * q_frac, Q_R as i128);
+                    if adot_w != 0 && cofs_m[k] != [0i128; 4] {
+                        for &mv in &[a, b, cc] {
+                            for c in 0..4 {
+                                fc_num[mv][c] -= adot_w * cofs_m[k][c];
+                            }
+                        }
+                    }
+                    let ac_w = q_sign * div_round_i128(ac_sum[k] * q_frac, Q_R as i128);
+                    if any_vel && ac_w != 0 {
+                        let wk = [
+                            v[a][0] + v[b][0] + v[cc][0],
+                            v[a][1] + v[b][1] + v[cc][1],
+                            v[a][2] + v[b][2] + v[cc][2],
+                            v[a][3] + v[b][3] + v[cc][3],
+                        ];
+                        let d1 = cof3_i128(v[a], m[b], m[cc]);
+                        let d2 = cof3_i128(m[a], v[b], m[cc]);
+                        let d3 = cof3_i128(m[a], m[b], v[cc]);
+                        let dck = [
+                            sgn * (d1[0] + d2[0] + d3[0]),
+                            sgn * (d1[1] + d2[1] + d3[1]),
+                            sgn * (d1[2] + d2[2] + d3[2]),
+                            sgn * (d1[3] + d2[3] + d3[3]),
+                        ];
+                        for &mv in &[a, b, cc] {
+                            for c in 0..4 {
+                                fc_num[mv][c] -= 2i128 * ac_w * dck[c];
+                            }
+                        }
+                        let fa = cof3_i128(wk, m[b], m[cc]);
+                        let fb = cof3_i128(wk, m[a], m[cc]);
+                        let fcc = cof3_i128(wk, m[a], m[b]);
+                        for c in 0..4 {
+                            fc_num[a][c] -= 2i128 * sgn * ac_w * fa[c];
+                            fc_num[b][c] += 2i128 * sgn * ac_w * fb[c];
+                            fc_num[cc][c] -= 2i128 * sgn * ac_w * fcc[c];
+                        }
+                    }
+                }
+            }
+
+            let den_f = 3i128 * (1i128 << 51);
+            for m_idx in 0..4 {
+                for c in 0..4 {
+                    if fc_num[m_idx][c] != 0 {
+                        fc[m_idx][c] = div_round_i128(fc_num[m_idx][c], den_f) as i64;
+                    }
+                }
+            }
+        }
+    }
+
+    (rho, j_edges, fc, f_iso)
+}
 
 impl DistinctionAlgebra<PhiState> for PhiAlgebra {
     type Diff = S3Diff;
@@ -273,9 +483,9 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         ];
         let np2 = (dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2] + dp[3] * dp[3]) as u64;
         let mag_p = np2.isqrt() as i64;
-        let use_coul = has_bit(mask, AXIS_COULOMB);
+        let use_em = has_bit(mask, AXIS_EM);
         let use_iso = has_bit(mask, AXIS_ISOSPIN);
-        let dphi = if use_coul {
+        let dphi = if use_em {
             peer.phi as i64 - origin.phi as i64
         } else {
             0
@@ -288,7 +498,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         let use_e = has_bit(mask, AXIS_ELECTRON) || has_bit(mask, AXIS_CHARGE_L);
         if !use_e {
             let mut mag = mag_p;
-            if use_coul {
+            if use_em {
                 mag = mag.max(dphi.abs());
             }
             if use_iso {
@@ -318,7 +528,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         } else {
             mag_e
         };
-        if use_coul {
+        if use_em {
             mag = mag.max(dphi.abs());
         }
         if use_iso {
@@ -356,7 +566,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         } else {
             [0; 4]
         };
-        let dphi = if has_bit(mask, AXIS_COULOMB) {
+        let dphi = if has_bit(mask, AXIS_EM) {
             peer.phi as i64 - origin.phi as i64
         } else {
             0
@@ -385,10 +595,11 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         axes: &[AxisId],
     ) -> (S3Diff, AxisId, i64) {
         let mask = axes_bits(axes);
-        let use_u1 = has_bit(mask, AXIS_U1) && hold_val != 0;
+        let use_u1_transport =
+            has_bit(mask, AXIS_EM) && hold_val != 0 && self.coul_g_q == 0 && self.coul_f_q == 0;
         let use_p = has_bit(mask, AXIS_E2);
         let use_el = has_bit(mask, AXIS_ELECTRON);
-        if !use_u1 || (!use_p && !use_el) {
+        if !use_u1_transport || (!use_p && !use_el) {
             return self.diff1(origin, peer, axes);
         }
         let (dp, mag_p) = if use_p {
@@ -433,9 +644,9 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         } else {
             ([0; 4], 0)
         };
-        let use_coul = has_bit(mask, AXIS_COULOMB);
+        let use_em = has_bit(mask, AXIS_EM);
         let use_iso = has_bit(mask, AXIS_ISOSPIN);
-        let dphi = if use_coul {
+        let dphi = if use_em {
             peer.phi as i64 - origin.phi as i64
         } else {
             0
@@ -450,7 +661,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         } else {
             mag_p
         };
-        if use_coul {
+        if use_em {
             mag = mag.max(dphi.abs());
         }
         if use_iso {
@@ -479,10 +690,11 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         axes: &[AxisId],
     ) -> S3Diff {
         let mask = axes_bits(axes);
-        let use_u1 = has_bit(mask, AXIS_U1) && hold_val != 0;
+        let use_u1_transport =
+            has_bit(mask, AXIS_EM) && hold_val != 0 && self.coul_g_q == 0 && self.coul_f_q == 0;
         let use_p = has_bit(mask, AXIS_E2);
         let use_el = has_bit(mask, AXIS_ELECTRON);
-        if !use_u1 || (!use_p && !use_el) {
+        if !use_u1_transport || (!use_p && !use_el) {
             return self.diff1_vec(origin, peer, axes);
         }
         let dp = if use_p {
@@ -519,7 +731,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         } else {
             [0; 4]
         };
-        let dphi = if has_bit(mask, AXIS_COULOMB) {
+        let dphi = if has_bit(mask, AXIS_EM) {
             peer.phi as i64 - origin.phi as i64
         } else {
             0
@@ -539,17 +751,33 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
     }
 
     fn enable_hold_dynamics(&self, axes: &[AxisId]) -> bool {
-        axes.contains(&AXIS_U1)
+        axes.contains(&AXIS_EM)
     }
 
     #[inline]
     fn hold_curvature(&self, flux: i64, flux_prev: i64, axes: &[AxisId]) -> i64 {
-        if (flux == 0 && flux_prev == 0) || !axes.contains(&AXIS_U1) {
+        if (flux == 0 && flux_prev == 0) || !axes.contains(&AXIS_EM) {
             return 0;
         }
         let mut num = (flux as i128) * (self.em_c2_q as i128);
         if self.em_damp_q != 0 {
             num += ((flux - flux_prev) as i128) * (self.em_damp_q as i128);
+        }
+        div_round_i128(num, Q_SCALE as i128) as i64
+    }
+
+    #[inline]
+    fn hold_divergence(&self, div: i64, div_prev: i64, axes: &[AxisId]) -> i64 {
+        if (div == 0 && div_prev == 0) || !axes.contains(&AXIS_EM) {
+            return 0;
+        }
+        // Simplicial 3D Hodge star ratio `1/4` matches longitudinal `d₀ δ₁` and scalar `Δ₀`
+        // wave speed `1:1` with transverse `δ₂ d₁` curl-curl waves on closed `S³`.
+        let c2_div = div_round_i64(self.em_c2_q as i64, 4);
+        let d_div = div_round_i64(self.em_damp_q as i64, 4);
+        let mut num = (div as i128) * (c2_div as i128);
+        if d_div != 0 {
+            num += ((div - div_prev) as i128) * (d_div as i128);
         }
         div_round_i128(num, Q_SCALE as i128) as i64
     }
@@ -560,7 +788,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         hold_vals: [i64; 3],
         axes: &[AxisId],
     ) -> [i64; 3] {
-        if !axes.contains(&AXIS_U1) || !axes.contains(&AXIS_E4) {
+        if !axes.contains(&AXIS_EM) || !axes.contains(&AXIS_E4) {
             return [0, 0, 0];
         }
         let need_p =
@@ -600,11 +828,10 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         _v_prev: &PhiState,
         val: i64,
         prev_val: i64,
-        net_curl: i64,
-        _tri_count: usize,
+        coupling: HoldCoupling,
         axes: &[AxisId],
     ) -> i64 {
-        if !axes.contains(&AXIS_U1) || (u.pinned && v.pinned) {
+        if !axes.contains(&AXIS_EM) || (u.pinned && v.pinned) {
             return val;
         }
         let e_old = val - prev_val;
@@ -617,19 +844,17 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
             if need_p {
                 let (u1, u2) = (u.q[1] as i128, u.q[2] as i128);
                 let (v1, v2) = (v.q[1] as i128, v.q[2] as i128);
-                // Exact conservative gauge-invariant Noether current `+Im(ψ_p(u)* e^{-i A} ψ_p(v))`.
                 let raw_p = (u1 * v2 - u2 * v1) * (c as i128) - (u1 * v1 + u2 * v2) * (s as i128);
                 j_net += div_round_i128(raw_p * (self.em_g_q as i128), den) as i64;
             }
             if need_e {
                 let (u1, u2) = (u.qe[1] as i128, u.qe[2] as i128);
                 let (v1, v2) = (v.qe[1] as i128, v.qe[2] as i128);
-                // Opposite-charge lepton current `-Im(ψ_e(u)* e^{+i A} ψ_e(v))`.
                 let raw_e = (u1 * v2 - u2 * v1) * (c as i128) + (u1 * v1 + u2 * v2) * (s as i128);
                 j_net -= div_round_i128(raw_e * (self.em_ge_q as i128), den) as i64;
             }
         }
-        let e_new = e_old - net_curl + j_net;
+        let e_new = e_old - coupling.curl - coupling.div_grad + j_net;
         val + e_new
     }
 
@@ -713,156 +938,126 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         }
     }
 
-    fn diff3_feedback(&self, states: [&PhiState; 4], axes: &[AxisId]) -> [S3Diff; 4] {
-        let mut out = [S3Diff::default(); 4];
+    fn enable_quad_hold_feedback(&self, axes: &[AxisId]) -> bool {
         let mask = axes_bits(axes);
-        if !has_bit(mask, AXIS_COULOMB) || (self.coul_g_q == 0 && self.coul_f_q == 0) {
-            return out;
+        has_bit(mask, AXIS_EM) && (self.coul_g_q != 0 || self.coul_f_q != 0)
+    }
+
+    fn quad_hold_feedback(
+        &self,
+        states: [&PhiState; 4],
+        prev_states: [&PhiState; 4],
+        edge_vals: [i64; 6],
+        edge_prev: [i64; 6],
+        axes: &[AxisId],
+    ) -> ([S3Diff; 4], [i64; 6]) {
+        let mask = axes_bits(axes);
+        if !has_bit(mask, AXIS_EM) || (self.coul_g_q == 0 && self.coul_f_q == 0) {
+            return ([S3Diff::default(); 4], [0; 6]);
         }
         let [sa, sb, sc, sd] = states;
+        let [pa, pb, pc, pd] = prev_states;
         let phi_sum = sa.phi as i128 + sb.phi as i128 + sc.phi as i128 + sd.phi as i128;
+        let ev = edge_vals.map(|x| x as i128);
+        let ep = edge_prev.map(|x| x as i128);
+        let ac_sum = [
+            ev[0] + ev[1] + ev[2],
+            -ev[0] + ev[3] + ev[4],
+            -ev[1] - ev[3] + ev[5],
+            -ev[2] - ev[4] - ev[5],
+        ];
+        let ap_sum = [
+            ep[0] + ep[1] + ep[2],
+            -ep[0] + ep[3] + ep[4],
+            -ep[1] - ep[3] + ep[5],
+            -ep[2] - ep[4] - ep[5],
+        ];
+        let adot_sum = [
+            ac_sum[0] - ap_sum[0],
+            ac_sum[1] - ap_sum[1],
+            ac_sum[2] - ap_sum[2],
+            ac_sum[3] - ap_sum[3],
+        ];
+
+        let mut out = [S3Diff::default(); 4];
+        let mut j_tot = [0i64; 6];
         let need_p = has_bit(mask, AXIS_E2);
         let need_e = has_bit(mask, AXIS_ELECTRON);
         let use_iso = has_bit(mask, AXIS_ISOSPIN);
 
-        if need_p && !(sa.q == sb.q && sb.q == sc.q && sc.q == sd.q) {
-            let qa = sa.q.map(|x| x as i64);
-            let qb = sb.q.map(|x| x as i64);
-            let qc = sc.q.map(|x| x as i64);
-            let qd = sd.q.map(|x| x as i64);
-            let ca = if qb == qc || qb == qd || qc == qd {
-                [0i128; 4]
-            } else {
-                cof3_i128(qb, qc, qd)
-            };
-            let det = if qa == qb || qa == qc || qa == qd || ca == [0i128; 4] {
-                0
-            } else {
-                (qa[0] as i128) * ca[0]
-                    + (qa[1] as i128) * ca[1]
-                    + (qa[2] as i128) * ca[2]
-                    + (qa[3] as i128) * ca[3]
-            };
-            let rho_raw = div_round_i128(det, 1i128 << 48) as i64;
+        if need_p {
             let (q_frac, iso_in_range) = if use_iso {
                 let iso_sum = sa.iso as i64 + sb.iso as i64 + sc.iso as i64 + sd.iso as i64;
                 let raw_q = 4 * (Q_R as i64) + iso_sum;
                 let in_rng = raw_q >= 0 && raw_q <= 8 * (Q_R as i64);
-                (div_round_i64(raw_q, 8).clamp(0, Q_R as i64), in_rng)
+                (div_round_i64(raw_q, 8).clamp(0, Q_R as i64) as i128, in_rng)
             } else {
-                (Q_R as i64, false)
+                (Q_R as i128, false)
             };
-            let rho_p = if use_iso {
-                div_round_q16(rho_raw * q_frac)
-            } else {
-                rho_raw
-            };
+            let (rho_p, j_p, fc_p, f_iso) = quad_em_layer(
+                [sa.q, sb.q, sc.q, sd.q],
+                [pa.q, pb.q, pc.q, pd.q],
+                phi_sum,
+                ac_sum,
+                adot_sum,
+                1,
+                q_frac,
+                self.coul_g_q,
+                self.coul_f_q,
+                use_iso && iso_in_range,
+            );
             if rho_p != 0 {
                 for slot in &mut out {
                     slot.dphi += rho_p;
                 }
             }
-            if self.coul_f_q != 0 && phi_sum != 0 {
-                if use_iso && iso_in_range && rho_raw != 0 {
-                    let fi = -div_round_i128(phi_sum * (rho_raw as i128), 4 * (Q_R as i128)) as i64;
-                    if fi != 0 {
-                        for slot in &mut out {
-                            slot.f_iso += fi;
-                        }
-                    }
-                }
-                let phi_q = if use_iso {
-                    div_round_i128(phi_sum * (q_frac as i128), Q_R as i128)
-                } else {
-                    phi_sum
-                };
-                if phi_q != 0 {
-                    let cb = if qc == qa || qc == qd || qa == qd {
-                        [0i128; 4]
-                    } else {
-                        cof3_i128(qc, qa, qd)
-                    };
-                    let cc = if qa == qb || qa == qd || qb == qd {
-                        [0i128; 4]
-                    } else {
-                        cof3_i128(qa, qb, qd)
-                    };
-                    let cd = if qb == qa || qb == qc || qa == qc {
-                        [0i128; 4]
-                    } else {
-                        cof3_i128(qb, qa, qc)
-                    };
-                    let cofs = [ca, cb, cc, cd];
-                    for (slot, cof) in out.iter_mut().zip(cofs.iter()) {
-                        if *cof != [0i128; 4] {
-                            for c in 0..4 {
-                                slot.fc_p[c] = -div_round_i128(phi_q * cof[c], 1i128 << 48) as i64;
-                            }
-                        }
-                    }
+            if f_iso != 0 {
+                for slot in &mut out {
+                    slot.f_iso += f_iso;
                 }
             }
+            for i in 0..4 {
+                out[i].fc_p = fc_p[i];
+            }
+            for k in 0..6 {
+                j_tot[k] += j_p[k];
+            }
         }
-        if need_e && !(sa.qe == sb.qe && sb.qe == sc.qe && sc.qe == sd.qe) {
-            let qa = sa.qe.map(|x| x as i64);
-            let qb = sb.qe.map(|x| x as i64);
-            let qc = sc.qe.map(|x| x as i64);
-            let qd = sd.qe.map(|x| x as i64);
-            let ca = if qb == qc || qb == qd || qc == qd {
-                [0i128; 4]
-            } else {
-                cof3_i128(qb, qc, qd)
-            };
-            let det = if qa == qb || qa == qc || qa == qd || ca == [0i128; 4] {
-                0
-            } else {
-                (qa[0] as i128) * ca[0]
-                    + (qa[1] as i128) * ca[1]
-                    + (qa[2] as i128) * ca[2]
-                    + (qa[3] as i128) * ca[3]
-            };
-            let rho_e = div_round_i128(det, 1i128 << 48) as i64;
+        if need_e {
+            let (rho_e, j_e, fc_e, _) = quad_em_layer(
+                [sa.qe, sb.qe, sc.qe, sd.qe],
+                [pa.qe, pb.qe, pc.qe, pd.qe],
+                phi_sum,
+                ac_sum,
+                adot_sum,
+                -1,
+                Q_R as i128,
+                self.coul_g_q,
+                self.coul_f_q,
+                false,
+            );
             if rho_e != 0 {
                 for slot in &mut out {
-                    slot.dphi -= rho_e;
+                    slot.dphi += rho_e;
                 }
             }
-            if self.coul_f_q != 0 && phi_sum != 0 {
-                let cb = if qc == qa || qc == qd || qa == qd {
-                    [0i128; 4]
-                } else {
-                    cof3_i128(qc, qa, qd)
-                };
-                let cc = if qa == qb || qa == qd || qb == qd {
-                    [0i128; 4]
-                } else {
-                    cof3_i128(qa, qb, qd)
-                };
-                let cd = if qb == qa || qb == qc || qa == qc {
-                    [0i128; 4]
-                } else {
-                    cof3_i128(qb, qa, qc)
-                };
-                let cofs = [ca, cb, cc, cd];
-                for (slot, cof) in out.iter_mut().zip(cofs.iter()) {
-                    if *cof != [0i128; 4] {
-                        for c in 0..4 {
-                            slot.fc_e[c] = div_round_i128(phi_sum * cof[c], 1i128 << 48) as i64;
-                        }
-                    }
-                }
+            for i in 0..4 {
+                out[i].fc_e = fc_e[i];
+            }
+            for k in 0..6 {
+                j_tot[k] += j_e[k];
             }
         }
-        out
+        (out, j_tot)
     }
 
     fn max_active_arity(&self, axes: &[AxisId]) -> usize {
         if axes.contains(&AXIS_CHARGE_B)
             || axes.contains(&AXIS_CHARGE_L)
-            || axes.contains(&AXIS_COULOMB)
+            || (axes.contains(&AXIS_EM) && (self.coul_g_q != 0 || self.coul_f_q != 0))
         {
             4
-        } else if axes.contains(&AXIS_E4) {
+        } else if axes.contains(&AXIS_E4) || axes.contains(&AXIS_EM) {
             3
         } else {
             2
@@ -873,7 +1068,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         let mask = axes_bits(axes);
         has_bit(mask, AXIS_E2)
             || has_bit(mask, AXIS_ELECTRON)
-            || has_bit(mask, AXIS_COULOMB)
+            || has_bit(mask, AXIS_EM)
             || has_bit(mask, AXIS_ISOSPIN)
             || has_bit(mask, AXIS_WEAK)
             || has_bit(mask, AXIS_V4)
@@ -891,7 +1086,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
 
     fn enable_tri_hold_current(&self, axes: &[AxisId]) -> bool {
         let mask = axes_bits(axes);
-        if !has_bit(mask, AXIS_U1) || !has_bit(mask, AXIS_E4) {
+        if !has_bit(mask, AXIS_EM) || !has_bit(mask, AXIS_E4) {
             return false;
         }
         let need_p = has_bit(mask, AXIS_E2)
@@ -938,10 +1133,10 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         let mask = axes_bits(axes);
         let use_e4 = has_bit(mask, AXIS_E4);
         let use_damp = has_bit(mask, AXIS_DAMP);
-        let use_coul = has_bit(mask, AXIS_COULOMB);
+        let use_em = has_bit(mask, AXIS_EM);
         let use_iso = has_bit(mask, AXIS_ISOSPIN);
         let use_weak = has_bit(mask, AXIS_WEAK);
-        let coul_f = if use_coul { self.coul_f_q as i64 } else { 0 };
+        let coul_f = if use_em { self.coul_f_q as i64 } else { 0 };
         if has_bit(mask, AXIS_E2) {
             let p = FiberStepParams {
                 k2: self.stiffness_q as i64,
@@ -1010,14 +1205,22 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
                 axes,
             );
         }
-        if use_coul {
-            let deg = degree as i64;
+        if use_em {
+            // Unified 0-form wave equation sharing `em_c2_q` with simplicial Hodge ratio `1/4`
+            // (balancing mean 3D vertex degree `~13.5` against mean edge triangle count `~5.2`).
+            let c2_phi = div_round_i64(self.em_c2_q as i64, 4);
             let vel = cur.phi as i64 - prev.phi as i64;
             let keep_phi = (Q_SCALE - self.coul_damp_q).clamp(0, Q_SCALE) as i64;
             let damp_vel = div_round_q12(vel * keep_phi);
-            let lap = div_round_i64(net_d1.dphi * self.coul_c2_q as i64, deg * Q_SCALE as i64);
+            let lap = div_round_i128(
+                (net_d1.dphi as i128) * (c2_phi as i128),
+                Q_SCALE as i128,
+            ) as i64;
             let mass_term = div_round_q12((cur.phi as i64) * self.coul_m2_q as i64);
-            let src = div_round_i64(net_d2.dphi * self.coul_g_q as i64, deg * Q_SCALE as i64);
+            let src = div_round_i128(
+                (net_d2.dphi as i128) * (c2_phi as i128) * (self.coul_g_q as i128),
+                (Q_SCALE as i128) * (Q_SCALE as i128),
+            ) as i64;
             next.phi = (cur.phi as i64 + damp_vel + lap - mass_term + src)
                 .clamp(-1_000_000_000, 1_000_000_000) as i32;
         }
@@ -1044,7 +1247,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
                 let fw = -div_round_i64((self.iso_well_q as i64) * iso_i, 2 * qr);
                 (fw, 0)
             };
-            let f_coul_iso = if use_coul && self.coul_f_q != 0 && net_d2.f_iso != 0 {
+            let f_coul_iso = if use_em && self.coul_f_q != 0 && net_d2.f_iso != 0 {
                 div_round_i128(
                     (self.coul_f_q as i128) * (net_d2.f_iso as i128),
                     (deg as i128) * (Q_SCALE as i128),

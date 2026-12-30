@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::math::Q_SCALE;
 use crate::core::state::{
-    AXIS_BELL, AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_ISOSPIN,
-    AXIS_QUANTUM, AXIS_U1, AXIS_V4, AXIS_WEAK, FieldConfig, PhiAlgebra, TopoConfig,
+    AXIS_BELL, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_QUANTUM,
+    AXIS_V4, AXIS_WEAK, FieldConfig, PhiAlgebra, TopoConfig,
 };
 
 /// Heavy baryonic `S³_p` field parameters (`AXIS_E2`, optional `AXIS_E4`, `AXIS_DAMP`, `AXIS_V4`).
@@ -68,18 +68,27 @@ impl BaryonParams {
     }
 }
 
-/// Oriented `U(1)` gauge connection and Maxwell channel (`AXIS_U1`).
+/// Unified covariant electromagnetic 4-potential `(φ, A_e)` (`AXIS_EM`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct EmU1Params {
-    /// Enable `U(1)` gauge holds (`A_e`, retention `E_e`, 3-ary flux `B_t`).
+pub struct EmParams {
+    /// Enable unified electromagnetic field `(φ, A_e)` (`E = -ΔA - ∇φ`, `B = curl A`).
     pub enabled: bool,
-    /// Magnetic curl stiffness `c²_em / 4096`.
+    /// Unified wave stiffness `c²_em / 4096` (3-ary curl uses `em_c2_q`; 0-ary `φ` and `div A`
+    /// use exact 3D simplicial Hodge ratio `em_c2_q / 4` so all modes share one light speed `c`).
     pub em_c2_q: i32,
-    /// 3-ary holonomy retention damping `γ / 4096` (preserves `div E = ρ` bit-for-bit).
+    /// Gauge curvature/divergence retention damping `γ_em / 4096` (`0` bias on static fields).
     pub em_damp_q: i32,
-    /// `S³_p -> U(1)` Noether current coupling `g² / 4096`.
+    /// Optional minimal `U(1)` phase-transport current coupling `g² / 4096` (Aharonov–Bohm / `08`).
     pub em_g_q: i32,
+    /// Scalar potential `φ` radiative damping `γ_φ / 4096`.
+    pub coul_damp_q: i32,
+    /// Optional infrared Yukawa screening mass `m²_φ / 4096`.
+    pub coul_m2_q: i32,
+    /// 4-ary topological 4-current `(ρ_Q, J_Q)` source gain `g_Q / 4096`.
+    pub coul_g_q: i32,
+    /// 4-ary unified variational Lorentz force `q(E + v × B)` gain `f_Q / 4096`.
+    pub coul_f_q: i32,
 }
 
 /// Light electronic/leptonic `S³_e` layer (`AXIS_ELECTRON`).
@@ -114,24 +123,6 @@ impl Default for ElectronParams {
             em_ge_q: 0,
         }
     }
-}
-
-/// Scalar 4-potential `φ = A₀` coupled via 4-ary `diff3_feedback` (`AXIS_COULOMB`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CoulombParams {
-    /// Enable scalar 4-potential `PhiState::phi` and variational `±φ · cof(det4)` force.
-    pub enabled: bool,
-    /// Wave stiffness `c²_φ / 4096`.
-    pub coul_c2_q: i32,
-    /// Radiative damping `γ_φ / 4096`.
-    pub coul_damp_q: i32,
-    /// Optional infrared Yukawa screening mass `m²_φ / 4096`.
-    pub coul_m2_q: i32,
-    /// 4-ary topological charge `det4 -> φ` source gain `g_φ / 4096`.
-    pub coul_g_q: i32,
-    /// 4-ary variational Coulomb force gain `f_φ / 4096`.
-    pub coul_f_q: i32,
 }
 
 /// Weak isospin doublet `(p⁺, n⁰)` and chiral weak hinge (`AXIS_ISOSPIN`, `AXIS_WEAK`).
@@ -213,9 +204,8 @@ impl Default for QuantumParams {
 #[serde(deny_unknown_fields)]
 pub struct ModelParams {
     pub baryon: BaryonParams,
-    pub em_u1: EmU1Params,
+    pub em: EmParams,
     pub electron: ElectronParams,
-    pub coulomb: CoulombParams,
     pub weak: WeakIsospinParams,
     pub quantum: QuantumParams,
     pub topo: TopoConfig,
@@ -232,10 +222,16 @@ impl ModelParams {
         if self.baryon.enabled {
             self.baryon.to_field_config().validate()?;
         }
-        if self.em_u1.enabled
-            && (self.em_u1.em_c2_q < 0 || self.em_u1.em_damp_q < 0 || self.em_u1.em_g_q < 0)
+        if self.em.enabled
+            && (self.em.em_c2_q < 0
+                || self.em.em_damp_q < 0
+                || self.em.em_g_q < 0
+                || self.em.coul_damp_q < 0
+                || self.em.coul_m2_q < 0
+                || self.em.coul_g_q < 0
+                || self.em.coul_f_q < 0)
         {
-            return Err("U(1) parameters must be >= 0".into());
+            return Err("EM parameters must be >= 0".into());
         }
         if self.electron.enabled {
             if self.electron.e_stiffness_q <= 0 || self.electron.e_skyrme_q < 0 {
@@ -251,17 +247,8 @@ impl ModelParams {
                 || self.electron.e_v4_q < 0
                 || self.electron.em_ge_q < 0
             {
-                return Err("electronic potential and U(1) coupling must be >= 0".into());
+                return Err("electronic potential and EM coupling must be >= 0".into());
             }
-        }
-        if self.coulomb.enabled
-            && (self.coulomb.coul_c2_q < 0
-                || self.coulomb.coul_damp_q < 0
-                || self.coulomb.coul_m2_q < 0
-                || self.coulomb.coul_g_q < 0
-                || self.coulomb.coul_f_q < 0)
-        {
-            return Err("Coulomb parameters must be >= 0".into());
         }
         if self.weak.enabled {
             if self.weak.iso_k_q < 0
@@ -298,8 +285,15 @@ impl ModelParams {
     pub const fn to_algebra(&self) -> PhiAlgebra {
         let mut alg = PhiAlgebra::from_config(self.baryon.to_field_config());
         alg.merge_ke_th = self.merge_ke_th;
-        if self.em_u1.enabled {
-            alg = alg.with_u1(self.em_u1.em_c2_q, self.em_u1.em_damp_q, self.em_u1.em_g_q);
+        if self.em.enabled {
+            alg = alg
+                .with_em(self.em.em_c2_q, self.em.em_damp_q, self.em.em_g_q)
+                .with_em_charge(
+                    self.em.coul_damp_q,
+                    self.em.coul_m2_q,
+                    self.em.coul_g_q,
+                    self.em.coul_f_q,
+                );
         }
         if self.electron.enabled {
             alg = alg.with_electron(
@@ -309,15 +303,6 @@ impl ModelParams {
                 self.electron.e_pion_m_q,
                 self.electron.e_v4_q,
                 self.electron.em_ge_q,
-            );
-        }
-        if self.coulomb.enabled {
-            alg = alg.with_coulomb(
-                self.coulomb.coul_c2_q,
-                self.coulomb.coul_damp_q,
-                self.coulomb.coul_m2_q,
-                self.coulomb.coul_g_q,
-                self.coulomb.coul_f_q,
             );
         }
         if self.weak.enabled {
@@ -367,14 +352,11 @@ impl ModelParams {
                 axes.push(AXIS_V4);
             }
         }
-        if self.em_u1.enabled {
-            axes.push(AXIS_U1);
+        if self.em.enabled {
+            axes.push(AXIS_EM);
         }
         if self.electron.enabled {
             axes.push(AXIS_ELECTRON);
-        }
-        if self.coulomb.enabled {
-            axes.push(AXIS_COULOMB);
         }
         if self.weak.enabled {
             axes.push(AXIS_ISOSPIN);
@@ -503,11 +485,15 @@ impl ModelPreset {
                     pion_m_q: 0,
                     v4_q: 0,
                 },
-                em_u1: EmU1Params {
+                em: EmParams {
                     enabled: false,
                     em_c2_q: 0,
                     em_damp_q: 0,
                     em_g_q: 0,
+                    coul_damp_q: 0,
+                    coul_m2_q: 0,
+                    coul_g_q: 0,
+                    coul_f_q: 0,
                 },
                 electron: ElectronParams {
                     enabled: false,
@@ -517,14 +503,6 @@ impl ModelPreset {
                     e_pion_m_q: 0,
                     e_v4_q: 0,
                     em_ge_q: 0,
-                },
-                coulomb: CoulombParams {
-                    enabled: false,
-                    coul_c2_q: 0,
-                    coul_damp_q: 0,
-                    coul_m2_q: 0,
-                    coul_g_q: 0,
-                    coul_f_q: 0,
                 },
                 weak: WeakIsospinParams {
                     enabled: false,
@@ -590,11 +568,15 @@ impl ModelPreset {
             Self::MaxwellU1 => {
                 let mut p = Self::Waves.params();
                 p.baryon = BaryonParams::disabled();
-                p.em_u1 = EmU1Params {
+                p.em = EmParams {
                     enabled: true,
                     em_c2_q: 128,
                     em_damp_q: 0,
                     em_g_q: 0,
+                    coul_damp_q: 0,
+                    coul_m2_q: 0,
+                    coul_g_q: 0,
+                    coul_f_q: 0,
                 };
                 p
             }
@@ -620,11 +602,15 @@ impl ModelPreset {
                     pion_m_q: 16,
                     v4_q: 100,
                 };
-                p.em_u1 = EmU1Params {
+                p.em = EmParams {
                     enabled: true,
                     em_c2_q: 320,
                     em_damp_q: 160,
                     em_g_q: 4,
+                    coul_damp_q: 0,
+                    coul_m2_q: 0,
+                    coul_g_q: 0,
+                    coul_f_q: 0,
                 };
                 p.electron = ElectronParams {
                     enabled: true,
@@ -656,12 +642,14 @@ impl ModelPreset {
                     e_v4_q: 40,
                     em_ge_q: 0,
                 };
-                p.coulomb = CoulombParams {
+                p.em = EmParams {
                     enabled: true,
-                    coul_c2_q: 2048,
+                    em_c2_q: 512,
+                    em_damp_q: 64,
+                    em_g_q: 0,
                     coul_damp_q: 512,
-                    coul_m2_q: 8,
-                    coul_g_q: 128,
+                    coul_m2_q: 6,
+                    coul_g_q: 256,
                     coul_f_q: 1024,
                 };
                 p
@@ -674,18 +662,22 @@ impl ModelPreset {
                     iso_k_q: 28,
                     iso_keep_q: 3650,
                     iso_well_q: 800,
-                    iso_bias_q: 470,
+                    iso_bias_q: 495,
                     weak_g_q: 48_000,
                 };
                 p
             }
             Self::QuantumPhoton => {
                 let mut p = Self::MaxwellU1.params();
-                p.em_u1 = EmU1Params {
+                p.em = EmParams {
                     enabled: true,
                     em_c2_q: 256,
                     em_damp_q: 0,
                     em_g_q: 0,
+                    coul_damp_q: 0,
+                    coul_m2_q: 0,
+                    coul_g_q: 0,
+                    coul_f_q: 0,
                 };
                 p.quantum = QuantumParams {
                     quantum_enabled: true,
@@ -701,11 +693,15 @@ impl ModelPreset {
             }
             Self::BellEntanglement => {
                 let mut p = Self::MaxwellU1.params();
-                p.em_u1 = EmU1Params {
+                p.em = EmParams {
                     enabled: true,
                     em_c2_q: 256,
                     em_damp_q: 0,
                     em_g_q: 0,
+                    coul_damp_q: 0,
+                    coul_m2_q: 0,
+                    coul_g_q: 0,
+                    coul_f_q: 0,
                 };
                 p.quantum = QuantumParams {
                     quantum_enabled: false,

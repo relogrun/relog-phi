@@ -24,25 +24,25 @@ pub const AXIS_SO3: AxisId = 7;
 pub const AXIS_SPINOR: AxisId = 8;
 /// Optional `S¹` / `SO(2)` planar fiber restriction (`q2 = q3 = 0`) for 2D spin controls.
 pub const AXIS_S1_PLANAR: AxisId = 9;
-/// Oriented `U(1)` gauge connection & Maxwell channel on 2-ary holds (`A_e`, retention `E_e`, 3-ary flux `B_t`).
-pub const AXIS_U1: AxisId = 10;
+/// Unified covariant electromagnetic 4-potential `(φ, A_e)` (`E = -ΔA - ∇φ`, `B = curl A`,
+/// single wave speed `em_c2_q` with 3D simplicial Hodge factor `1/4`, topological 4-current
+/// `(ρ_Q, J_Q)`, variational Lorentz force `q(E + v × B)`, and optional `U(1)` phase transport).
+pub const AXIS_EM: AxisId = 10;
 /// On-site nuclear potential axis (`m_π` pion mass tail + Lightly Bound Skyrme `V₄ = μ(1 - q₀/R)⁴`).
 pub const AXIS_V4: AxisId = 11;
-/// Second light electronic/leptonic `S³_e` layer (`qe`), coupled with opposite sign `-A_e` to `AXIS_U1`.
+/// Second light electronic/leptonic `S³_e` layer (`qe`), coupled with opposite charge `-1` to `AXIS_EM`.
 pub const AXIS_ELECTRON: AxisId = 12;
 /// `diff3` 4-ary signed Brouwer topological lepton charge `L ∈ ℤ` on the electronic layer `S³_e`.
 pub const AXIS_CHARGE_L: AxisId = 13;
 /// Native `Fold` observer for atomic/molecular shell closure (even paired `L > 0` vs open valence remainder).
 pub const AXIS_VALENCE: AxisId = 14;
-/// Scalar 4-potential `φ = A₀` (`PhiState::phi`) coupled via 4-ary `diff3_feedback` (`±φ · det4`).
-pub const AXIS_COULOMB: AxisId = 15;
 /// Weak isospin `I₃` (`PhiState::iso ∈ [-Q_R, +Q_R]`, `+Q_R = p⁺`, `-Q_R = n⁰`, `Q = (1 + iso/Q_R)/2 · B`).
 pub const AXIS_ISOSPIN: AxisId = 16;
-/// Local chiral weak hinge (`n⁰ → p⁺ + e⁻ + ν̄`), coupling `Δiso > 0` directly from `S³_p` into `S³_e`.
+/// Local chiral weak hinge (`n⁰ → p⁺ + e⁻ + ν̄`), coupling `Δiso != 0` directly from `S³_p` into `S³_e`.
 pub const AXIS_WEAK: AxisId = 17;
 /// Pre-manifested indivisible quantum differentiation on `HoldKind::Latent` (`g²(0) = 0`, photoeffect).
 pub const AXIS_QUANTUM: AxisId = 18;
-/// Spin-1/2 `S³` Hopf projection & 2-partner `HoldKind::Latent` entanglement (`ER = EPR` / Bell CHSH).
+/// Spin-1/2 `S³` Hopf projection & 2-partner `HoldKind::Latent` entanglement (Bell CHSH).
 pub const AXIS_BELL: AxisId = 19;
 
 
@@ -52,12 +52,12 @@ pub const AXIS_BELL: AxisId = 19;
 /// wave and soliton inertia is computed directly from `relog-dc` retention (`cur.q - prev.q`,
 /// `cur.qe - prev.qe`, `cur.phi - prev.phi`). In two-layer proto-chemistry (`AXIS_ELECTRON`),
 /// `q` carries the heavy nuclear/baryonic `S³_p` fiber, `qe` carries the light electronic/leptonic
-/// `S³_e` fiber, and `phi` carries the scalar 4-potential `A₀` (`AXIS_COULOMB`).
+/// `S³_e` fiber, and `phi` carries the scalar 4-potential `A₀` (`AXIS_EM`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhiState {
     pub q: [i32; 4],
     pub qe: [i32; 4],
-    /// Scalar 4-potential `φ = A₀` (active on `AXIS_COULOMB`, `0` at rest).
+    /// Scalar 4-potential `φ = A₀` (active on `AXIS_EM`, `0` at rest).
     pub phi: i32,
     /// Weak isospin `I₃` (`+Q_R` = proton `p⁺`, `-Q_R` = neutron `n⁰`, `0` at rest, active on `AXIS_ISOSPIN`).
     pub iso: i32,
@@ -220,7 +220,7 @@ impl FieldConfig {
 
 /// Unified `DistinctionAlgebra<PhiState>` driving the entire automaton inside `relog-dc`:
 /// closed-sphere unfolding (`diff1 + Split`), `S³` waves and Skyrme `E₄` (`AXIS_E2`, `AXIS_E4`),
-/// `U(1)` gauge channel (`AXIS_U1`), live metric `Split`/`Merge`, and vertical `Fold / Lift / Unfold / Revise`.
+/// unified covariant EM 4-potential `(φ, A_e)` (`AXIS_EM`), live metric `Split`/`Merge`, and vertical `Fold / Lift / Unfold / Revise`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhiAlgebra {
     /// Pairwise `E₂` stiffness in units of `1 / Q_SCALE`.
@@ -231,7 +231,7 @@ pub struct PhiAlgebra {
     pub keep_bulk_q: i32,
     /// Retention kinetic-energy threshold (`ke_pair >> 16 <= merge_ke_th`) for `Merge` eligibility.
     pub merge_ke_th: i64,
-    /// `U(1)` magnetic curl stiffness `c²_em` in units of `1 / Q_SCALE` (active on `AXIS_U1`).
+    /// Unified EM stiffness `c²_em` in units of `1 / Q_SCALE` (active on `AXIS_EM`).
     pub em_c2_q: i32,
     /// `U(1)` 3-ary holonomy retention damping `γ / Q_SCALE` (preserves `div E = ρ` bit-for-bit).
     pub em_damp_q: i32,
@@ -253,15 +253,13 @@ pub struct PhiAlgebra {
     pub e_v4_q: i32,
     /// `S³_e -> U(1)` gauge-invariant Noether current coupling `g_e² / Q_SCALE` (enters with `-J_L`).
     pub em_ge_q: i32,
-    /// Scalar 4-potential `φ = A₀` wave stiffness `c²_φ / Q_SCALE` (`AXIS_COULOMB`).
-    pub coul_c2_q: i32,
-    /// Scalar 4-potential `φ` radiative damping `γ_φ / Q_SCALE` (`AXIS_COULOMB`).
+    /// Scalar potential `φ` radiative damping `γ_φ / Q_SCALE` (`AXIS_EM`).
     pub coul_damp_q: i32,
-    /// Optional infrared Yukawa mass `m²_φ / Q_SCALE` (bounds `φ` for net-charged isolated systems on closed `S³`).
+    /// Optional infrared Yukawa mass `m²_φ / Q_SCALE` (anchors zero of `φ` on closed `S³` for `Q ≠ 0`).
     pub coul_m2_q: i32,
-    /// 4-ary topological charge `det4 -> φ` source gain `g_φ / Q_SCALE` (`AXIS_COULOMB`).
+    /// 4-ary topological 4-current `(ρ_Q, J_Q)` source gain `g_Q / Q_SCALE` (`AXIS_EM`).
     pub coul_g_q: i32,
-    /// 4-ary variational Coulomb force `±φ · cof(det4) -> S³` gain `f_φ / Q_SCALE` (`AXIS_COULOMB`).
+    /// 4-ary unified variational Lorentz force `q(E + v × B)` gain `f_Q / Q_SCALE` (`AXIS_EM`).
     pub coul_f_q: i32,
     /// Weak isospin 2-ary alignment stiffness `k_iso / Q_SCALE` (`AXIS_ISOSPIN`).
     pub iso_k_q: i32,
@@ -306,7 +304,6 @@ impl PhiAlgebra {
             e_pion_m_q: 0,
             e_v4_q: 0,
             em_ge_q: 0,
-            coul_c2_q: 0,
             coul_damp_q: 0,
             coul_m2_q: 0,
             coul_g_q: 0,
@@ -369,15 +366,13 @@ impl PhiAlgebra {
     }
 
     #[inline]
-    pub const fn with_coulomb(
+    pub const fn with_em_charge(
         mut self,
-        coul_c2_q: i32,
         coul_damp_q: i32,
         coul_m2_q: i32,
         coul_g_q: i32,
         coul_f_q: i32,
     ) -> Self {
-        self.coul_c2_q = coul_c2_q;
         self.coul_damp_q = coul_damp_q;
         self.coul_m2_q = coul_m2_q;
         self.coul_g_q = coul_g_q;
@@ -386,7 +381,7 @@ impl PhiAlgebra {
     }
 
     #[inline]
-    pub const fn with_u1(mut self, em_c2_q: i32, em_damp_q: i32, em_g_q: i32) -> Self {
+    pub const fn with_em(mut self, em_c2_q: i32, em_damp_q: i32, em_g_q: i32) -> Self {
         self.em_c2_q = em_c2_q;
         self.em_damp_q = em_damp_q;
         self.em_g_q = em_g_q;
@@ -549,7 +544,6 @@ impl Default for PhiAlgebra {
             e_pion_m_q: 0,
             e_v4_q: 0,
             em_ge_q: 0,
-            coul_c2_q: 0,
             coul_damp_q: 0,
             coul_m2_q: 0,
             coul_g_q: 0,

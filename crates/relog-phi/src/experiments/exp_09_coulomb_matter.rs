@@ -1,11 +1,11 @@
-//! Experiment 09A: Isotropic 4-ary Scalar Coulomb (`AXIS_COULOMB`) and Multi-Electron Matter.
+//! Experiment 09A: Unified 4-Potential Coulomb (`AXIS_EM`) and Multi-Electron Matter.
 //!
-//! Couples heavy nuclear (`S³_p`) and light electronic (`S³_e`) Skyrmions through a single
-//! coordinate-free integer scalar 4-potential `φ = A₀` (`AXIS_COULOMB`) sourced by exact 4-ary
+//! Couples heavy nuclear (`S³_p`) and light electronic (`S³_e`) Skyrmions through the unified
+//! coordinate-free integer electromagnetic 4-potential `(φ, A_e)` (`AXIS_EM`) sourced by exact 4-ary
 //! topological charge density `ρ_Q = (det4_p - det4_e) / 2^48` and acting back through the exact
-//! variational cofactor force `±φ · cof(det4)` inside `relog_dc::Fabric::step_regime`:
+//! variational Lorentz/Coulomb force inside `relog_dc::Fabric::step_regime`:
 //!
-//! - **09A-1 (`IsotropicCoulomb`):** Pure scalar Coulomb (`AXIS_U1` OFF, `flip = 0`): isotropic
+//! - **09A-1 (`IsotropicCoulomb`):** Unified `AXIS_EM` (`em_g = 0`, `flip = 0`): isotropic
 //!   3D attraction (`p⁺ + e⁻`) and repulsion (`p⁺ + p⁺`, `e⁻ + e⁻`) along both `x` and `z`,
 //!   plus null control (`coul_g = 0`).
 //! - **09A-2 (`CoulombH2Symmetry`):** Symmetric covalent `H₂` (`↑↓` vs `↑↑`) where `e⁻–e⁻`
@@ -17,8 +17,8 @@ use relog_dc::{MarkId, RegimeSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_U1, AXIS_V4, FieldConfig,
-    PhiAlgebra, PhiState, Q_R, Q_SCALE, coulomb_energy_fabric, electron_potential_energy_fabric,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_V4, FieldConfig, PhiAlgebra,
+    PhiState, Q_R, Q_SCALE, coulomb_energy_fabric, electron_potential_energy_fabric,
     em_energy_fabric, layer_energy_components_fabric, potential_energy_fabric, project_s3,
     q_mul_s3,
 };
@@ -31,7 +31,7 @@ fn default_coul_relax_keep_q() -> i32 {
     3650
 }
 
-/// Shared integer parameters for two-layer `S³_p × S³_e + AXIS_COULOMB` matter.
+/// Shared integer parameters for two-layer `S³_p × S³_e + AXIS_EM` matter.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoulombMatterParams {
@@ -41,7 +41,8 @@ pub struct CoulombMatterParams {
     pub e_keep_bulk_q: i32,
     pub e_pion_m_q: i32,
     pub e_v4_q: i32,
-    pub coul_c2_q: i32,
+    pub em_c2_q: i32,
+    pub em_damp_q: i32,
     pub coul_damp_q: i32,
     pub coul_m2_q: i32,
     pub coul_g_q: i32,
@@ -60,11 +61,12 @@ impl Default for CoulombMatterParams {
             e_keep_bulk_q: p.electron.e_keep_bulk_q,
             e_pion_m_q: p.electron.e_pion_m_q,
             e_v4_q: p.electron.e_v4_q,
-            coul_c2_q: p.coulomb.coul_c2_q,
-            coul_damp_q: p.coulomb.coul_damp_q,
-            coul_m2_q: p.coulomb.coul_m2_q,
-            coul_g_q: p.coulomb.coul_g_q,
-            coul_f_q: p.coulomb.coul_f_q,
+            em_c2_q: p.em.em_c2_q,
+            em_damp_q: p.em.em_damp_q,
+            coul_damp_q: p.em.coul_damp_q,
+            coul_m2_q: p.em.coul_m2_q,
+            coul_g_q: p.em.coul_g_q,
+            coul_f_q: p.em.coul_f_q,
             relax_keep_q: default_coul_relax_keep_q(),
         }
     }
@@ -79,13 +81,14 @@ impl CoulombMatterParams {
         if !(1..=Q_SCALE).contains(&self.e_keep_bulk_q) {
             return Err(format!("e_keep_bulk_q out of range: {}", self.e_keep_bulk_q));
         }
-        if self.coul_c2_q < 0
+        if self.em_c2_q < 0
+            || self.em_damp_q < 0
             || self.coul_damp_q < 0
             || self.coul_m2_q < 0
             || self.coul_g_q < 0
             || self.coul_f_q < 0
         {
-            return Err("Coulomb parameters must be >= 0".into());
+            return Err("EM parameters must be >= 0".into());
         }
         Ok(())
     }
@@ -100,8 +103,8 @@ impl CoulombMatterParams {
                 self.e_v4_q,
                 0,
             )
-            .with_coulomb(
-                self.coul_c2_q,
+            .with_em(self.em_c2_q, self.em_damp_q, 0)
+            .with_em_charge(
                 self.coul_damp_q,
                 self.coul_m2_q,
                 self.coul_g_q,
@@ -189,7 +192,7 @@ impl CoulombH2Config {
     }
 }
 
-/// Quantitative report for Experiment 09A-2 (`H₂ ↑↓` vs `H₂ ↑↑` with `AXIS_COULOMB`).
+/// Quantitative report for Experiment 09A-2 (`H₂ ↑↓` vs `H₂ ↑↑` with `AXIS_EM`).
 #[derive(Clone, Debug)]
 pub struct CoulombH2Report {
     pub s_b: i64,
@@ -210,7 +213,7 @@ pub struct CoulombH2Report {
     pub t_h_coul: i64,
 }
 
-/// Configuration for Experiment 09A-3 (`He`, `Li` screening, and `Li + H → Li⁺ H⁻` with `AXIS_COULOMB`).
+/// Configuration for Experiment 09A-3 (`He`, `Li` screening, and `Li + H → Li⁺ H⁻` with `AXIS_EM`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoulombShellsConfig {
@@ -540,7 +543,7 @@ fn relax_coulomb(
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_DAMP,
             ],
             ..Default::default()
@@ -571,8 +574,8 @@ fn relax_coulomb(
             ..FieldConfig::default()
         })
         .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_coulomb(
-            params.coul_c2_q,
+        .with_em(params.em_c2_q, params.em_damp_q, 0)
+        .with_em_charge(
             params.coul_damp_q,
             params.coul_m2_q,
             params.coul_g_q,
@@ -595,7 +598,7 @@ fn relax_coulomb(
     s
 }
 
-/// Run Experiment 09A-1: isotropic 3D scalar Coulomb (`AXIS_U1` OFF, `flip = 0`) along `x` and `z`.
+/// Run Experiment 09A-1: isotropic 3D Coulomb (`AXIS_EM`, `flip = 0`) along `x` and `z`.
 pub fn run_isotropic_coulomb(cfg: &IsotropicCoulombConfig) -> IsotropicCoulombReport {
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
@@ -655,7 +658,7 @@ pub fn run_isotropic_coulomb(cfg: &IsotropicCoulombConfig) -> IsotropicCoulombRe
     // 2. Like-charge p⁺↑ + p⁺↓ and e⁻↑ + e⁻↓ repulsion along x and z vs `coul = 0` null control.
     //    Choose the matching opposite-spin orientation along the separation axis (`flip = 0, 2`
     //    along x and `flip = 0, 1` along z) so both axes share the identical attractive/neutral
-    //    short-range Skyrme channel, proving cleanly that net repulsion is strictly `AXIS_COULOMB`.
+    //    short-range Skyrme channel, proving cleanly that net repulsion is strictly `AXIS_EM`.
     let run_like = |axis: usize, is_electron: bool, params: &CoulombMatterParams| -> (f64, f64, i64) {
         let mut c1 = [0.0; 3];
         let mut c2 = [0.0; 3];
@@ -790,7 +793,7 @@ pub fn run_coulomb_h2(cfg: &CoulombH2Config) -> CoulombH2Report {
     }
 }
 
-/// Run Experiment 09A-3: `He` (`1s²`), `Li` (`1s² + 2s¹` core screening), and `Li + H → Li⁺ H⁻` with `AXIS_COULOMB`.
+/// Run Experiment 09A-3: `He` (`1s²`), `Li` (`1s² + 2s¹` core screening), and `Li + H → Li⁺ H⁻` with `AXIS_EM`.
 pub fn run_coulomb_shells(cfg: &CoulombShellsConfig) -> CoulombShellsReport {
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
@@ -918,7 +921,7 @@ pub fn run_coulomb_shells(cfg: &CoulombShellsConfig) -> CoulombShellsReport {
     }
 }
 
-/// Configuration for Experiment 09A-4: simultaneous live `AXIS_U1 + AXIS_COULOMB` coupled to
+/// Configuration for Experiment 09A-4: live unified `AXIS_EM` (`φ` + `A_e` wave) coupled to
 /// two-layer `S³_p × S³_e` matter (`p⁺ + e⁻` capture + real Maxwell `E, B` radiation + scalar `φ`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -938,7 +941,7 @@ pub struct JointU1CoulombConfig {
     pub evolve_ticks: usize,
 }
 
-/// Quantitative report for Experiment 09A-4 (joint `AXIS_U1 + AXIS_COULOMB` with live matter).
+/// Quantitative report for Experiment 09A-4 (unified `AXIS_EM` with live matter).
 #[derive(Clone, Debug)]
 pub struct JointU1CoulombReport {
     pub d_init: f64,
@@ -950,7 +953,7 @@ pub struct JointU1CoulombReport {
     pub em_hb: i64,
 }
 
-/// Run Experiment 09A-4: coupled `S³_p × S³_e + AXIS_U1 + AXIS_COULOMB` dynamics in one regime.
+/// Run Experiment 09A-4: coupled `S³_p × S³_e + AXIS_EM` dynamics in one regime.
 pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport {
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
@@ -973,8 +976,7 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_U1,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_DAMP,
             ],
             ..Default::default()
@@ -989,7 +991,7 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
         p_rel.nuclear.keep_bulk_q = cfg.params.relax_keep_q;
         p_rel.e_keep_bulk_q = cfg.params.relax_keep_q;
         p_rel.coul_f_q = 0;
-        let alg_rel = p_rel.to_algebra().with_u1(cfg.em_c2_q, cfg.em_damp_q, 0);
+        let alg_rel = p_rel.to_algebra().with_em(cfg.em_c2_q, cfg.em_damp_q, 0);
         batch.step_n_resident(&mut s.fabric, reg, &alg_rel, cfg.relax_ticks);
     }
     if cfg.dress_ticks > 0 {
@@ -1000,9 +1002,8 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
             ..FieldConfig::default()
         })
         .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_u1(cfg.em_c2_q, cfg.em_damp_q, 0)
-        .with_coulomb(
-            cfg.params.coul_c2_q,
+        .with_em(cfg.em_c2_q, cfg.em_damp_q, 0)
+        .with_em_charge(
             cfg.params.coul_damp_q,
             cfg.params.coul_m2_q,
             cfg.params.coul_g_q,
@@ -1023,7 +1024,7 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
     let mut alg_ev = cfg
         .params
         .to_algebra()
-        .with_u1(cfg.em_c2_q, cfg.em_damp_q, cfg.em_g_q);
+        .with_em(cfg.em_c2_q, cfg.em_damp_q, cfg.em_g_q);
     alg_ev.em_ge_q = cfg.em_ge_q;
     batch.step_n_resident(&mut s.fabric, reg, &alg_ev, cfg.evolve_ticks);
 

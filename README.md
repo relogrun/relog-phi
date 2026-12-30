@@ -14,7 +14,8 @@ Requires Rust. Apple Metal and NVIDIA CUDA are detected automatically at build t
 cargo test --release -p relog-dc
 cargo test --release --test core_unit -- --nocapture
 
-# Individual levels (exp_01 .. exp_12) or full suite
+# Individual levels (exp_01 .. exp_12, exp_unified_em) or full suite
+cargo test --release --test physics exp_unified_em -- --nocapture
 cargo test --release --test physics exp_10 -- --nocapture
 cargo test --release --workspace
 

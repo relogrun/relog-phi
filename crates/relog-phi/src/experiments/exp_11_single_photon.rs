@@ -2,7 +2,7 @@
 //! and Atomic Photoelectric Threshold (`K = ħω - W`) strictly inside `relog-dc`.
 //!
 //! Uses the domain-neutral pre-manifested `HoldKind::Latent` primitive (`StepEvent::LatentResolved`)
-//! and `AXIS_QUANTUM` on top of exact Gauss-conserving `AXIS_U1` Maxwell waves (`div_err == 0`) on
+//! and `AXIS_QUANTUM` on top of exact Gauss-conserving `AXIS_EM` Maxwell waves (`div_err == 0`) on
 //! closed `S³`:
 //!
 //! - **10A (`BeamSplitterG2`):** `50/50` beam splitter comparing 1 `HoldKind::Latent` photon
@@ -22,9 +22,9 @@ use relog_dc::{HoldKind, MarkId, RegimeSpec, StepEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_ISOSPIN, AXIS_QUANTUM, AXIS_U1,
-    AXIS_V4, PhiAlgebra, PhiState, Q_R, Q_SCALE, layer_kinetic_energy_fabric, project_s3,
-    vertex_div_e,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_QUANTUM, AXIS_V4,
+    PhiAlgebra, PhiState, Q_R, Q_SCALE, inject_triangle_loop_j, kick_triangle_loop,
+    layer_kinetic_energy_fabric, project_s3, vertex_div_e,
 };
 use crate::core::gpu::GpuBatch;
 use crate::core::space::{GraphConfig, PhiSpace};
@@ -181,24 +181,6 @@ fn nearest_trace(space: &PhiSpace, pos: &[[f64; 3]], target: [f64; 3]) -> MarkId
         .unwrap_or(0)
 }
 
-fn aligned_neighbor(space: &PhiSpace, adj: &[Vec<MarkId>], pos: &[[f64; 3]], u: MarkId, dir: [f64; 3]) -> MarkId {
-    adj[u]
-        .iter()
-        .copied()
-        .filter(|&v| space.is_trace(v))
-        .max_by(|&a, &b| {
-            let dot = |v: MarkId| {
-                let dx = pos[v][0] - pos[u][0];
-                let dy = pos[v][1] - pos[u][1];
-                let dz = pos[v][2] - pos[u][2];
-                let r = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-9);
-                (dx * dir[0] + dy * dir[1] + dz * dir[2]) / r
-            };
-            dot(a).total_cmp(&dot(b))
-        })
-        .unwrap_or(u)
-}
-
 fn vertex_flux_shifted(space: &PhiSpace, u: MarkId, shift: u32) -> i64 {
     let mut f = 0i128;
     for &hid in &space.fabric.incident[u] {
@@ -211,9 +193,139 @@ fn vertex_flux_shifted(space: &PhiSpace, u: MarkId, shift: u32) -> i64 {
     ((f >> shift).min(i64::MAX as i128)) as i64
 }
 
+type WeightedTri = ([MarkId; 3], f64);
+type CoilDrive<'a> = (&'a [WeightedTri], i64);
+
+/// Build a symmetric 1-hop divergence-free magnetic dipole coil centered on `u` aligned with
+/// `normal_dir`: all incident triangles `(u, a, b)` well-aligned with `±normal_dir`, oriented with
+/// `dot(n, normal_dir) > 0` and weighted by `|cos θ|` so two coils on different amorphous mesh
+/// vertices have matched magnetic dipole moment along `normal_dir` with minimal transverse leakage.
+/// Every triangle loop has `div A == 0` to `0` bits, so any linear combination preserves `div E == 0`.
+fn centered_dipole_coil(
+    space: &PhiSpace,
+    pos: &[[f64; 3]],
+    u: MarkId,
+    normal_dir: [f64; 3],
+) -> Vec<WeightedTri> {
+    let collect = |min_cos: f64| -> Vec<WeightedTri> {
+        let mut tris = Vec::new();
+        for &hid in &space.fabric.incident[u] {
+            let h = &space.fabric.holds[hid];
+            if !h.active || h.kind != HoldKind::Link || h.members.len() != 3 {
+                continue;
+            }
+            let others: Vec<MarkId> = h.members.iter().copied().filter(|&m| m != u).collect();
+            if others.len() != 2 {
+                continue;
+            }
+            let (a, b) = (others[0], others[1]);
+            let (pu, pa, pb) = (pos[u], pos[a], pos[b]);
+            let e1 = [pa[0] - pu[0], pa[1] - pu[1], pa[2] - pu[2]];
+            let e2 = [pb[0] - pu[0], pb[1] - pu[1], pb[2] - pu[2]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let norm = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+            let cos_a = (n[0] * normal_dir[0] + n[1] * normal_dir[1] + n[2] * normal_dir[2]) / norm;
+            if cos_a.abs() > min_cos {
+                let tri = if cos_a >= 0.0 { [u, a, b] } else { [u, b, a] };
+                tris.push((tri, cos_a.abs()));
+            }
+        }
+        tris
+    };
+    let mut tris = collect(0.55);
+    if tris.is_empty() {
+        tris = collect(0.25);
+    }
+    assert!(!tris.is_empty(), "source trace must have incident triangles for dipole coil");
+    let w_sum: f64 = tris.iter().map(|&(_, w)| w).sum::<f64>().max(1e-9);
+    for (_, w) in &mut tris {
+        *w /= w_sum;
+    }
+    tris
+}
+
+/// Build a smooth divergence-free transverse magnetic dipole wave packet centered at `center`
+/// with radius `rad` and magnetic moment along `normal_dir`: every active 3-ary triangle whose
+/// centroid lies within `rad` of `center` is oriented with `dot(n, normal_dir) > 0` and weighted by
+/// smooth envelope `(1 - r / rad) * |cos θ|`, normalized to unit total weight.
+/// Because every triangle loop has `div A == 0` to `0` bits, the wave packet has `λ ~ 2 * rad`
+/// (cleanly above amorphous mesh spacing) and conserves `div E == 0` to `0` bits everywhere.
+fn smooth_dipole_coil(
+    space: &PhiSpace,
+    pos: &[[f64; 3]],
+    center: [f64; 3],
+    rad: f64,
+    normal_dir: [f64; 3],
+) -> Vec<WeightedTri> {
+    let mut tris = Vec::new();
+    for h in &space.fabric.holds {
+        if !h.active || h.kind != HoldKind::Link || h.members.len() != 3 {
+            continue;
+        }
+        let [a, b, c] = [h.members[0], h.members[1], h.members[2]];
+        let (pa, pb, pc) = (pos[a], pos[b], pos[c]);
+        let cx = (pa[0] + pb[0] + pc[0]) / 3.0 - center[0];
+        let cy = (pa[1] + pb[1] + pc[1]) / 3.0 - center[1];
+        let cz = (pa[2] + pb[2] + pc[2]) / 3.0 - center[2];
+        let r = (cx * cx + cy * cy + cz * cz).sqrt();
+        if r >= rad {
+            continue;
+        }
+        let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let norm = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+        let cos_a = (n[0] * normal_dir[0] + n[1] * normal_dir[1] + n[2] * normal_dir[2]) / norm;
+        if cos_a.abs() > 0.35 {
+            let env = 1.0 - r / rad;
+            let tri = if cos_a >= 0.0 { [a, b, c] } else { [a, c, b] };
+            tris.push((tri, env * cos_a.abs()));
+        }
+    }
+    assert!(!tris.is_empty(), "smooth dipole coil must cover at least one triangle");
+    let w_sum: f64 = tris.iter().map(|&(_, w)| w).sum::<f64>().max(1e-9);
+    for (_, w) in &mut tris {
+        *w /= w_sum;
+    }
+    tris
+}
+
+fn kick_coil(fabric: &mut relog_dc::Fabric<PhiState>, coil: &[WeightedTri], kick: i64) {
+    if kick == 0 {
+        return;
+    }
+    for &(tri, w) in coil {
+        let val = ((kick as f64) * w).round() as i64;
+        if val != 0 {
+            kick_triangle_loop(fabric, tri, val);
+        }
+    }
+}
+
+fn inject_coil_j(fabric: &mut relog_dc::Fabric<PhiState>, coil: &[WeightedTri], j: i64) {
+    if j == 0 {
+        return;
+    }
+    let scale = coil.len() as f64;
+    for &(tri, w) in coil {
+        let val = ((j as f64) * w * scale).round() as i64;
+        if val != 0 {
+            inject_triangle_loop_j(fabric, tri, val);
+        }
+    }
+}
+
 fn measure_wave_flux_totals(
     base: &PhiSpace,
-    drives: &[(MarkId, MarkId, i64)],
+    drives: &[CoilDrive<'_>],
     em_c2_q: i32,
     ticks: usize,
     det_nodes: &[MarkId],
@@ -224,17 +336,17 @@ fn measure_wave_flux_totals(
     let reg = s.fabric.add_regime(
         RegimeSpec {
             tag: 100,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
     );
     s.fabric.bind_scope(reg, traces);
-    for &(u, v, kick) in drives {
-        assert!(s.fabric.set_pair_hold_state(u, v, 0, -kick));
+    for &(coil, kick) in drives {
+        kick_coil(&mut s.fabric, coil, kick);
     }
     let div0 = vertex_div_e(&s.fabric);
-    let alg = PhiAlgebra::default().with_u1(em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(em_c2_q, 0, 0);
     let mut totals = vec![0i64; det_nodes.len()];
     let mut max_div_err = 0i64;
     let mut gpu = GpuBatch::new();
@@ -257,11 +369,10 @@ pub fn run_beam_splitter_g2(cfg: &BeamSplitterG2Config) -> BeamSplitterG2Report 
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
     let pos = closed_s3_tangent_coords(&base, [1.0, 0.0, 0.0, 0.0]);
-    let adj = base.build_adj();
     let traces: Vec<MarkId> = (0..base.len()).filter(|&u| base.is_trace(u)).collect();
 
     let src = nearest_trace(&base, &pos, [0.0, 0.0, 0.0]);
-    let src_nb = aligned_neighbor(&base, &adj, &pos, src, [0.0, 0.0, 1.0]);
+    let src_coil = centered_dipole_coil(&base, &pos, src, [0.0, 0.0, 1.0]);
     let sp = pos[src];
 
     // Two opposite detector hemispheres centered on `src` (`dx >= +2.8` vs `dx <= -2.8`)
@@ -293,7 +404,7 @@ pub fn run_beam_splitter_g2(cfg: &BeamSplitterG2Config) -> BeamSplitterG2Report 
     let flux_shift = 16u32;
     let (wave_totals, max_div_err) = measure_wave_flux_totals(
         &base,
-        &[(src, src_nb, cfg.kick_e)],
+        &[(&src_coil, cfg.kick_e)],
         cfg.em_c2_q,
         cfg.evolve_ticks,
         &det_all,
@@ -315,7 +426,7 @@ pub fn run_beam_splitter_g2(cfg: &BeamSplitterG2Config) -> BeamSplitterG2Report 
     let reg_phys = sim.fabric.add_regime(
         RegimeSpec {
             tag: 101,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
@@ -372,10 +483,10 @@ pub fn run_beam_splitter_g2(cfg: &BeamSplitterG2Config) -> BeamSplitterG2Report 
                 }
             }
         }
-        assert!(sim.fabric.set_pair_hold_state(src, src_nb, 0, -cfg.kick_e));
+        kick_coil(&mut sim.fabric, &src_coil, cfg.kick_e);
         gpu.invalidate_state();
         let alg = PhiAlgebra::default()
-            .with_u1(cfg.em_c2_q, 0, 0)
+            .with_em(cfg.em_c2_q, 0, 0)
             .with_quantum(flux_shift, th, 0, 0);
 
         let mut ca = 0usize;
@@ -483,13 +594,16 @@ pub fn run_single_click_interference(
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
     let pos = closed_s3_tangent_coords(&base, [1.0, 0.0, 0.0, 0.0]);
-    let adj = base.build_adj();
     let traces: Vec<MarkId> = (0..base.len()).filter(|&u| base.is_trace(u)).collect();
 
     let s1 = nearest_trace(&base, &pos, [0.0, 1.8, 0.0]);
     let s2 = nearest_trace(&base, &pos, [0.0, -1.8, 0.0]);
-    let s1_nb = aligned_neighbor(&base, &adj, &pos, s1, [0.0, 0.0, 1.0]);
-    let s2_nb = aligned_neighbor(&base, &adj, &pos, s2, [0.0, 0.0, 1.0]);
+    // Smooth divergence-free transverse dipole wave packets (`rad = 1.5` hops -> `λ ~ 3–4` hops,
+    // cleanly above amorphous mesh spacing) at `s1` and `s2` with magnetic moment `+y` so `E ∝ m × r`
+    // points identically along `-z` at the `y = 0` midplane (constructive at `Δφ = 0`, destructive at `Δφ = π`).
+    let s1_coil = smooth_dipole_coil(&base, &pos, [0.0, 1.8, 0.0], 1.5, [0.0, 1.0, 0.0]);
+    let s2_coil = smooth_dipole_coil(&base, &pos, [0.0, -1.8, 0.0], 1.5, [0.0, 1.0, 0.0]);
+    let _ = (s1, s2);
 
     let mut d_mid = Vec::new();
     let mut d_side = Vec::new();
@@ -515,8 +629,8 @@ pub fn run_single_click_interference(
     }
 
     let flux_shift = 16u32;
-    let drives_0 = [(s1, s1_nb, cfg.kick_e), (s2, s2_nb, cfg.kick_e)];
-    let drives_pi = [(s1, s1_nb, cfg.kick_e), (s2, s2_nb, -cfg.kick_e)];
+    let drives_0 = [(&s1_coil[..], cfg.kick_e), (&s2_coil[..], cfg.kick_e)];
+    let drives_pi = [(&s1_coil[..], cfg.kick_e), (&s2_coil[..], -cfg.kick_e)];
     let (tot_0, div_err_0) = measure_wave_flux_totals(
         &base,
         &drives_0,
@@ -543,14 +657,14 @@ pub fn run_single_click_interference(
 
     let th = (((wm0 + ws0) / 3).max(10)) as i64;
     let alg = PhiAlgebra::default()
-        .with_u1(cfg.em_c2_q, 0, 0)
+        .with_em(cfg.em_c2_q, 0, 0)
         .with_quantum(flux_shift, th, 0, 0);
 
     let mut sim = base.clone();
     let reg_phys = sim.fabric.add_regime(
         RegimeSpec {
             tag: 102,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
@@ -567,7 +681,7 @@ pub fn run_single_click_interference(
     let mut gpu = GpuBatch::new();
 
     let mut max_clicks_per_trial = 0usize;
-    let mut run_phase = |drives: &[(MarkId, MarkId, i64)]| -> (usize, usize) {
+    let mut run_phase = |drives: &[CoilDrive<'_>]| -> (usize, usize) {
         let (mut mid, mut side) = (0usize, 0usize);
         for tr in 0..cfg.trials {
             let stale: Vec<usize> = sim.fabric.incident[reg]
@@ -593,8 +707,8 @@ pub fn run_single_click_interference(
                 sim.fabric.marks[u].prev.q_clicks = 0;
             }
             sim.fabric.add_latent_hold(reg, det_all.clone(), 1_000);
-            for &(u, v, kick) in drives {
-                assert!(sim.fabric.set_pair_hold_state(u, v, 0, -kick));
+            for &(coil, kick) in drives {
+                kick_coil(&mut sim.fabric, coil, kick);
             }
             gpu.invalidate_state();
             let mut clicks = 0usize;
@@ -699,7 +813,6 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
     let mut base = PhiSpace::new(cfg.graph, cfg.seed);
     base.unfold_to(cfg.target_nodes, cfg.max_ticks);
     let pos = closed_s3_tangent_coords(&base, [1.0, 0.0, 0.0, 0.0]);
-    let adj = base.build_adj();
     let traces: Vec<MarkId> = (0..base.len()).filter(|&u| base.is_trace(u)).collect();
 
     // Seed a real Hydrogen atom `¹H = p⁺ + e⁻` centered at the origin and relax cleanly via GPU/CPU.
@@ -713,12 +826,17 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
         base.fabric.marks[u].prev = st;
     }
 
+    // Relax `¹H` atom into its genuine electrostatically bound ground state using the exact same
+    // `em_c2_q` and `em_damp_q` as `run_color`, so switching from relaxation to evolution creates
+    // zero electrostatic shockwave inside the atom.
+    let flux_shift = 4u32;
+    let em_damp_q = 96i32;
     let mut mp = cfg.matter;
     mp.iso_bias_q = 0;
     mp.weak_g_q = 0;
     mp.matter.nuclear.keep_bulk_q = 3650;
     mp.matter.e_keep_bulk_q = 3650;
-    mp.matter.coul_f_q = 0;
+    let rel_alg = mp.to_algebra().with_em(cfg.em_c2_q, em_damp_q, 0);
     let reg_rel = base.fabric.add_regime(
         RegimeSpec {
             tag: 103,
@@ -727,7 +845,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_ISOSPIN,
                 AXIS_DAMP,
             ],
@@ -737,28 +855,33 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
     );
     base.fabric.bind_scope(reg_rel, traces.clone());
     let mut batch = GpuBatch::new();
-    batch.step_n_resident(&mut base.fabric, reg_rel, &mp.to_algebra(), cfg.relax_ticks);
+    batch.step_n_resident(&mut base.fabric, reg_rel, &rel_alg, cfg.relax_ticks * 6);
 
-    // Zero initial velocities on the relaxed ground-state `¹H` atom.
+    // Zero initial velocities AND any transient `A_e` radiation from ground-state relaxation
+    // so the relaxed `¹H` atom starts with a clean electrostatic `φ` and `A_e = 0`.
     for &u in &traces {
         base.fabric.marks[u].prev = base.fabric.marks[u].state;
     }
+    for h in &mut base.fabric.holds {
+        if h.active && h.kind == HoldKind::Link && h.members.len() == 2 {
+            h.val = 0;
+            h.prev_val = 0;
+        }
+    }
 
     // Electron core traces (`q0_e < 0`, `r <= 3` hops around origin) act as the real atomic
-    // absorption candidates, cleanly separated from the `U(1)` dipole emitter at `x = -7.0`.
+    // absorption candidates, cleanly separated from the `AXIS_EM` loop emitter at `x = -7.0`.
     let atom_e_traces: Vec<MarkId> = traces
         .iter()
         .copied()
         .filter(|&u| base.fabric.marks[u].state.qe[0] < 0)
         .collect();
     let src = nearest_trace(&base, &pos, [-7.0, 0.0, 0.0]);
-    let src_nb = aligned_neighbor(&base, &adj, &pos, src, [0.0, 0.0, 1.0]);
-    let flux_shift = 4u32;
-    let em_damp_q = 96i32;
+    let src_coil = centered_dipole_coil(&base, &pos, src, [0.0, 1.0, 0.0]);
 
-    // Smoothly ramped Maxwell current source `J_src(t) = ramp(t) * amp * sin(2π t / T)` added
-    // to `h.val` on `(src, src_nb)` without overwriting `h.prev_val` (zero sawtooth discontinuity,
-    // exact discrete Gauss `div E = 0` everywhere outside `{src, src_nb}`).
+    // Smoothly ramped divergence-free closed-loop Maxwell dipole coil source
+    // `J_src(t) = ramp(t) * amp * sin(2π t / T)` (`div J == 0`, exact discrete Gauss `div E == 0`
+    // EVERYWHERE including at the emitter!).
     let dipole_j = |t: usize, period: f64, amp: i64| -> i64 {
         let ramp = if t < 24 {
             0.5 * (1.0 - (std::f64::consts::PI * (t as f64) / 24.0).cos())
@@ -769,9 +892,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
             as i64
     };
     let inject_j = |sp: &mut PhiSpace, j: i64| {
-        if let Some((hid, sgn)) = sp.fabric.find_oriented_pair_hold(src, src_nb) {
-            sp.fabric.holds[hid].val += sgn * j;
-        }
+        inject_coil_j(&mut sp.fabric, &src_coil, j);
     };
 
     // Calibrate detector readiness scale once on a weak green reference wave (`T = 44`).
@@ -779,20 +900,20 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
     let ref_reg = ref_s.fabric.add_regime(
         RegimeSpec {
             tag: 105,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
     );
     ref_s.fabric.bind_scope(ref_reg, traces.clone());
-    let ref_alg = PhiAlgebra::default().with_u1(cfg.em_c2_q, em_damp_q, 0);
+    let ref_alg = PhiAlgebra::default().with_em(cfg.em_c2_q, em_damp_q, 0);
     let mut ref_totals = vec![0i64; atom_e_traces.len()];
     let div0 = vertex_div_e(&ref_s.fabric);
     let mut ref_gpu = GpuBatch::new();
     for t in 0..cfg.evolve_ticks {
         inject_j(&mut ref_s, dipole_j(t, 44.0, cfg.kick_e));
         ref_gpu.step_n(&mut ref_s.fabric, ref_reg, &ref_alg, 1);
-        if t >= 55 {
+        if t >= 85 {
             for (i, &u) in atom_e_traces.iter().enumerate() {
                 ref_totals[i] = ref_totals[i].saturating_add(vertex_flux_shifted(&ref_s, u, flux_shift));
             }
@@ -800,10 +921,8 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
     }
     let div1 = vertex_div_e(&ref_s.fabric);
     let mut max_div_err = 0i64;
-    for (u, (&a, &b)) in (0..div0.len()).zip(div0.iter().zip(div1.iter())) {
-        if u != src && u != src_nb {
-            max_div_err = max_div_err.max((a - b).abs());
-        }
+    for (&a, &b) in div0.iter().zip(div1.iter()) {
+        max_div_err = max_div_err.max((a - b).abs());
     }
     let max_node_flux = ref_totals.iter().copied().max().unwrap_or(100).max(100);
     let debt_th = (max_node_flux / 4).max(10);
@@ -835,9 +954,8 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
                     AXIS_ELECTRON,
                     AXIS_E4,
                     AXIS_V4,
-                    AXIS_COULOMB,
+                    AXIS_EM,
                     AXIS_ISOSPIN,
-                    AXIS_U1,
                     AXIS_DAMP,
                 ],
                 ..Default::default()
@@ -863,9 +981,9 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
         alg.keep_bulk_q = Q_SCALE;
         alg.e_keep_bulk_q = Q_SCALE;
         alg = alg
-            .with_u1(cfg.em_c2_q, em_damp_q, 0)
+            .with_em(cfg.em_c2_q, em_damp_q, 0)
             .with_quantum(flux_shift, debt_th * 8, cfg.work_fn, cfg.kick_scale)
-            .with_quantum_windows(28, 48);
+            .with_quantum_windows(85, 125);
 
         let mut clicks = 0usize;
         let mut click_tick = None;

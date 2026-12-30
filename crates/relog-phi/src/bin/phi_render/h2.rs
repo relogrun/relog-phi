@@ -1,4 +1,4 @@
-//! Scene `09_h2`: Live side-by-side `H + H → H₂` chemistry on closed `S³` (`AXIS_COULOMB`),
+//! Scene `09_h2`: Live side-by-side `H + H → H₂` chemistry on closed `S³` (`AXIS_EM`),
 //! comparing opposite-spin `↑↓` covalent bonding against same-spin `↑↑` Pauli repulsion.
 //!
 //! - Physics runs 100% inside `relog_dc::Fabric::step_regime` / persistent Metal-CUDA `GpuBatch`
@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use relog_dc::{MarkId, RegimeSpec};
 use relog_phi::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_V4, FieldConfig, PhiAlgebra,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_V4, FieldConfig, PhiAlgebra,
     PhiState, Q_R, Q_SCALE, project_s3, q_mul_s3,
 };
 use relog_phi::core::gpu::{GpuBatch, gpu_backend_name, gpu_device_name};
@@ -354,7 +354,7 @@ fn simulate_channel(
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_DAMP,
             ],
             ..Default::default()
@@ -375,8 +375,8 @@ fn simulate_channel(
         ..FieldConfig::default()
     })
     .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-    .with_coulomb(
-        params.coul_c2_q,
+    .with_em(params.em_c2_q, params.em_damp_q, 0)
+    .with_em_charge(
         params.coul_damp_q,
         params.coul_m2_q,
         params.coul_g_q,

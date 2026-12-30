@@ -9,7 +9,7 @@
 //! - **09B-2 (`RealIsotopes`):** Deuteron `²H = p⁺ + n⁰` (`B = 2, Z = 1`) binds tighter than
 //!   diproton `²He = p⁺ + p⁺` (`B = 2, Z = 2`), deuterium `²H + e⁻` has open `1s¹` valence, and
 //!   true helium-4 `⁴He = 2p⁺ + 2n⁰ + 2e⁻` (`B = 4, Z = 2, L = 2`, removing `Z = B`) closes `1s²`.
-//! - **09B-3 (`BetaDecay`):** Under one shared parameter set (`AXIS_ISOSPIN + AXIS_WEAK + AXIS_COULOMB`),
+//! - **09B-3 (`BetaDecay`):** Under one shared parameter set (`AXIS_ISOSPIN + AXIS_WEAK + AXIS_EM`),
 //!   an isolated free neutron (`φ = 0`) flips `n⁰ → p⁺` and nucleates a real topological `L = +1`
 //!   electron (`B: 1→1, Z: 0→1, L: 0→1, Q = Z - L = 0`), while a bound neutron in `²H` (`φ > 0`)
 //!   is automatically stabilized by `-∂H_coul / ∂iso < 0` (`B = 2, Z = 1, N = 1, L = 0`).
@@ -18,7 +18,7 @@ use relog_dc::{MarkId, RegimeSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_ISOSPIN, AXIS_V4, AXIS_WEAK,
+    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_ISOSPIN, AXIS_V4, AXIS_WEAK,
     FieldConfig, PhiAlgebra, PhiState, Q_R, Q_SCALE, coulomb_energy_isospin_fabric, project_s3,
     q_mul_s3,
 };
@@ -28,7 +28,7 @@ use crate::experiments::exp_04_solitons::closed_s3_tangent_coords;
 use crate::experiments::exp_08_chemistry::inspect_valence_fold;
 use crate::experiments::exp_09_coulomb_matter::CoulombMatterParams;
 
-/// Shared integer parameters for `AXIS_ISOSPIN + AXIS_WEAK + AXIS_COULOMB`.
+/// Shared integer parameters for `AXIS_ISOSPIN + AXIS_WEAK + AXIS_EM`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IsospinWeakParams {
@@ -381,7 +381,7 @@ fn run_isospin_sim(
         AXIS_ELECTRON,
         AXIS_E4,
         AXIS_V4,
-        AXIS_COULOMB,
+        AXIS_EM,
         AXIS_ISOSPIN,
         AXIS_DAMP,
     ];
@@ -416,8 +416,8 @@ fn run_isospin_sim(
             ..FieldConfig::default()
         })
         .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_coulomb(
-            params.matter.coul_c2_q,
+        .with_em(params.matter.em_c2_q, params.matter.em_damp_q, 0)
+        .with_em_charge(
             params.matter.coul_damp_q,
             params.matter.coul_m2_q,
             params.matter.coul_g_q,

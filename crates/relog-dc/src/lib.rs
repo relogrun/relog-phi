@@ -12,7 +12,7 @@ pub mod fabric;
 
 pub use algebra::{
     AxisId, DIFF2_KEEP_DEN, DIFF2_KEEP_NUM, DistinctionAlgebra, FoldSummary, FoldView, Hold,
-    HoldId, HoldKind, Mark, MarkId, MarkKind, Projection, RegimeSpec, Remainder, StepEvent,
-    StepReport, check_algebra_axioms,
+    HoldCoupling, HoldId, HoldKind, Mark, MarkId, MarkKind, Projection, RegimeSpec, Remainder,
+    StepEvent, StepReport, check_algebra_axioms,
 };
 pub use fabric::{Fabric, RegimeFlatCache};

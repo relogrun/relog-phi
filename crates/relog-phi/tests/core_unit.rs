@@ -1,8 +1,8 @@
 use relog_dc::{MarkKind, RegimeSpec, check_algebra_axioms};
 use relog_phi::core::algebra::{
-    AXIS_BELL, AXIS_CHARGE_B, AXIS_CHARGE_L, AXIS_COULOMB, AXIS_DAMP, AXIS_E2, AXIS_E4,
-    AXIS_ELECTRON, AXIS_ISOSPIN, AXIS_QUANTUM, AXIS_U1, AXIS_V4, AXIS_WEAK, FieldConfig,
-    PhiAlgebra, PhiState, Q_R, Q_SCALE, TopoConfig, U1_PI, U1_TWO_PI, coulomb_energy_fabric,
+    AXIS_BELL, AXIS_CHARGE_B, AXIS_CHARGE_L, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM,
+    AXIS_ISOSPIN, AXIS_QUANTUM, AXIS_V4, AXIS_WEAK, FieldConfig, PhiAlgebra, PhiState, Q_R,
+    Q_SCALE, TopoConfig, U1_PI, U1_TWO_PI, coulomb_energy_fabric, em_div_energy_fabric,
     em_energy_fabric, energy_components_fabric, kick_velocity, layer_energy_components_fabric,
     potential_energy_fabric, project_s3, s3_equator_spinor, s3_spin_vec, trace_energy_e2,
     u1_transport,
@@ -443,7 +443,6 @@ fn phi_algebra_satisfies_relog_dc_axioms() {
         e_pion_m_q: 8,
         e_v4_q: 120,
         em_ge_q: 256,
-        coul_c2_q: 1536,
         coul_damp_q: 512,
         coul_m2_q: 16,
         coul_g_q: 64,
@@ -491,22 +490,16 @@ fn phi_algebra_satisfies_relog_dc_axioms() {
     let samples = [PhiState::rest(), s1, s2, s3, s4];
     check_algebra_axioms(&alg, &samples, &[AXIS_E2, AXIS_E4, AXIS_DAMP, AXIS_CHARGE_B])
         .expect("PhiAlgebra (field axes) must satisfy all relog-dc axioms");
-    check_algebra_axioms(&alg, &samples, &[AXIS_E2, AXIS_E4, AXIS_DAMP, AXIS_U1])
-        .expect("PhiAlgebra (S³ + U(1) gauge axes) must satisfy all relog-dc axioms");
-    check_algebra_axioms(&alg, &samples, &[AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1])
-        .expect("PhiAlgebra (S³ + V4 + U(1) axes) must satisfy all relog-dc axioms");
+    check_algebra_axioms(&alg, &samples, &[AXIS_E2, AXIS_E4, AXIS_DAMP, AXIS_EM])
+        .expect("PhiAlgebra (S³ + AXIS_EM axes) must satisfy all relog-dc axioms");
+    check_algebra_axioms(&alg, &samples, &[AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM])
+        .expect("PhiAlgebra (S³ + V4 + AXIS_EM axes) must satisfy all relog-dc axioms");
     check_algebra_axioms(
         &alg,
         &samples,
-        &[AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_CHARGE_L],
+        &[AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_CHARGE_L],
     )
-    .expect("PhiAlgebra (two-layer S³_p × S³_e + U(1) axes) must satisfy all relog-dc axioms");
-    check_algebra_axioms(
-        &alg,
-        &samples,
-        &[AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_COULOMB],
-    )
-    .expect("PhiAlgebra (two-layer S³_p × S³_e + U(1) + AXIS_COULOMB) must satisfy all relog-dc axioms");
+    .expect("PhiAlgebra (two-layer S³_p × S³_e + AXIS_EM axes) must satisfy all relog-dc axioms");
     check_algebra_axioms(
         &alg,
         &samples,
@@ -515,16 +508,15 @@ fn phi_algebra_satisfies_relog_dc_axioms() {
             AXIS_ELECTRON,
             AXIS_E4,
             AXIS_V4,
-            AXIS_U1,
-            AXIS_COULOMB,
+            AXIS_EM,
             AXIS_ISOSPIN,
             AXIS_WEAK,
             AXIS_QUANTUM,
         ],
     )
-    .expect("PhiAlgebra (full S³_p × S³_e + U(1) + COULOMB + ISOSPIN + WEAK + QUANTUM) must satisfy all relog-dc axioms");
-    check_algebra_axioms(&alg, &samples, &[AXIS_U1, AXIS_BELL])
-        .expect("PhiAlgebra (AXIS_U1 + AXIS_BELL) must satisfy all relog-dc axioms");
+    .expect("PhiAlgebra (full S³_p × S³_e + AXIS_EM + ISOSPIN + WEAK + QUANTUM) must satisfy all relog-dc axioms");
+    check_algebra_axioms(&alg, &samples, &[AXIS_EM, AXIS_BELL])
+        .expect("PhiAlgebra (AXIS_EM + AXIS_BELL) must satisfy all relog-dc axioms");
     // Verify exact integer Hopf spinor identity: `s3_spin_vec(s3_equator_spinor(θ, ±1)) == ±(cos θ, sin θ, 0)`.
     for k in 0..8i64 {
         let ang = (U1_TWO_PI * k) / 8;
@@ -661,7 +653,7 @@ fn simultaneous_unfolding_and_field_in_single_regime() {
 
 #[test]
 fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
-    use relog_phi::core::algebra::{AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_U1, AXIS_V4};
+    use relog_phi::core::algebra::{AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_EM, AXIS_V4};
     use relog_phi::core::gpu::{GpuBatch, gpu_available, gpu_backend_name, gpu_device_name};
 
     // Build a realistic closed S³ fabric with active 2/3/4-ary holds, random S³ waves,
@@ -763,7 +755,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         );
     }
 
-    // 2. Coupled S³ + E4 + U(1) Maxwell + Noether current (`30` ticks = `3 × 10` resident):
+    // 2. Coupled S³ + E4 + AXIS_EM Maxwell + Noether current (`30` ticks = `3 × 10` resident):
     let mut cpu2 = base.clone();
     for h in &mut cpu2.fabric.holds {
         if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 2 {
@@ -774,7 +766,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
     let reg2 = cpu2.fabric.add_regime(
         RegimeSpec {
             tag: 92,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
@@ -788,7 +780,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         keep_bulk_q: 4096,
         ..FieldConfig::default()
     })
-    .with_u1(128, 64, 256);
+    .with_em(128, 64, 256);
 
     for _ in 0..30 {
         cpu2.fabric.step_regime(reg2, &alg2);
@@ -856,7 +848,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
     let reg3 = cpu3.fabric.add_regime(
         RegimeSpec {
             tag: 93,
-            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
@@ -871,7 +863,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         pion_m_q: 6,
         v4_q: 120,
     })
-    .with_u1(128, 64, 512)
+    .with_em(128, 64, 512)
     .with_electron(32, 1600, 4050, 4, 80, 256);
 
     for _ in 0..30 {
@@ -918,7 +910,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         }
     }
 
-    // 4. Two-layer S³_p × S³_e + E4 + V4 + U(1) + AXIS_COULOMB (`30` ticks = `3 × 10` resident):
+    // 4. Two-layer S³_p × S³_e + E4 + V4 + unified AXIS_EM with topological 4-current (`30` ticks = `3 × 10` resident):
     let mut cpu4 = cpu3.clone();
     for u in 0..n {
         if !cpu4.is_trace(u) {
@@ -937,8 +929,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_U1,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_DAMP,
             ],
             ..Default::default()
@@ -948,7 +939,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
     cpu4.fabric
         .bind_scope(reg4, (0..n).filter(|&u| cpu4.is_trace(u)).collect());
     let mut gpu4 = cpu4.clone();
-    let alg4 = alg3.with_coulomb(2048, 512, 8, 64, 512);
+    let alg4 = alg3.with_em(256, 64, 0).with_em_charge(512, 8, 64, 512);
     for _ in 0..30 {
         cpu4.fabric.step_regime(reg4, &alg4);
     }
@@ -1001,7 +992,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         }
     }
 
-    // 5. Full S³_p × S³_e + E4 + V4 + U(1) + COULOMB + ISOSPIN + WEAK (`30` ticks = `3 × 10` resident):
+    // 5. Full S³_p × S³_e + E4 + V4 + AXIS_EM + ISOSPIN + WEAK (`30` ticks = `3 × 10` resident):
     let mut cpu5 = cpu4.clone();
     for u in 0..n {
         if !cpu5.is_trace(u) {
@@ -1020,8 +1011,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_U1,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_ISOSPIN,
                 AXIS_WEAK,
                 AXIS_DAMP,
@@ -1289,7 +1279,7 @@ fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
     let reg = s.fabric.add_regime(
         RegimeSpec {
             tag: 80,
-            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_U1],
+            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
@@ -1297,43 +1287,59 @@ fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
     let traces: Vec<usize> = (0..n).filter(|&u| s.is_trace(u)).collect();
     s.fabric.bind_scope(reg, traces);
 
-    // Simultaneous local U(1) gauge transform: `q -> R_{+α} q`, `qe -> R_{-α} qe`, `A_{uv} -> A + α_v - α_u`.
-    let mut fab_orig = s.fabric.clone();
-    let mut fab_gauge = s.fabric.clone();
-    let alphas: Vec<i64> = (0..n)
-        .map(|_| (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI)
-        .collect();
-    for u in 0..n {
-        if s.is_trace(u) {
-            fab_gauge.marks[u].state.q = u1_transport(fab_gauge.marks[u].state.q, alphas[u]);
-            fab_gauge.marks[u].prev.q = u1_transport(fab_gauge.marks[u].prev.q, alphas[u]);
-            fab_gauge.marks[u].state.qe = u1_transport(fab_gauge.marks[u].state.qe, -alphas[u]);
-            fab_gauge.marks[u].prev.qe = u1_transport(fab_gauge.marks[u].prev.qe, -alphas[u]);
-        }
-    }
-    for h in &mut fab_gauge.holds {
-        if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 2 {
-            let shift = alphas[h.members[1]] - alphas[h.members[0]];
-            h.val += shift;
-            h.prev_val += shift;
-        }
-    }
-
     // Exact Hamiltonian coupling ratio: `em_g_q / k_p == em_ge_q / k_e` (`1024 / 1024 == 512 / 512`),
-    // including full Skyrme `E₄` + 3-ary variational `tri_hold_current` (`-∂E₄/∂A`).
+    // including full Skyrme `E₄` + 3-ary variational `tri_hold_current` (`-∂E₄/∂A`) + Lorenz `H_div`.
     let alg = PhiAlgebra::from_config(FieldConfig {
         stiffness_q: 1024,
         skyrme_q: 1400,
         keep_bulk_q: Q_SCALE,
         ..FieldConfig::default()
     })
-    .with_u1(96, 0, 1024)
+    .with_em(96, 0, 1024)
     .with_electron(512, 1200, Q_SCALE, 0, 0, 512);
 
-    // Warm up 2 ticks so shadow Hamiltonian `B(t)·B(t-1)` and `dq(t)·dq(t-1)` are settled.
+    // Global `U(1)` rotation invariance (`q -> R_{+α} q`, `qe -> R_{-α} qe`) + local gauge
+    // invariance at `em_c2_q = 0` (`A` driven purely by Noether current).
+    let mut fab_orig = s.fabric.clone();
+    let mut fab_gauge = s.fabric.clone();
+    let mut fab_local_orig = s.fabric.clone();
+    let mut fab_local_gauge = s.fabric.clone();
+    let alpha_glob = (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI;
+    let alphas: Vec<i64> = (0..n)
+        .map(|_| (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI)
+        .collect();
+    for u in 0..n {
+        if s.is_trace(u) {
+            fab_gauge.marks[u].state.q = u1_transport(fab_gauge.marks[u].state.q, alpha_glob);
+            fab_gauge.marks[u].prev.q = u1_transport(fab_gauge.marks[u].prev.q, alpha_glob);
+            fab_gauge.marks[u].state.qe = u1_transport(fab_gauge.marks[u].state.qe, -alpha_glob);
+            fab_gauge.marks[u].prev.qe = u1_transport(fab_gauge.marks[u].prev.qe, -alpha_glob);
+
+            fab_local_gauge.marks[u].state.q =
+                u1_transport(fab_local_gauge.marks[u].state.q, alphas[u]);
+            fab_local_gauge.marks[u].prev.q =
+                u1_transport(fab_local_gauge.marks[u].prev.q, alphas[u]);
+            fab_local_gauge.marks[u].state.qe =
+                u1_transport(fab_local_gauge.marks[u].state.qe, -alphas[u]);
+            fab_local_gauge.marks[u].prev.qe =
+                u1_transport(fab_local_gauge.marks[u].prev.qe, -alphas[u]);
+        }
+    }
+    for h in &mut fab_local_gauge.holds {
+        if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 2 {
+            let shift = alphas[h.members[1]] - alphas[h.members[0]];
+            h.val += shift;
+            h.prev_val += shift;
+        }
+    }
+    let alg_local = alg.with_em(0, 0, 1024);
+
+    // Warm up 2 ticks so shadow Hamiltonian `B(t)·B(t-1)`, `div(t)·div(t-1)`, and `dq(t)·dq(t-1)` settle.
     for _ in 0..2 {
         fab_orig.step_regime(reg, &alg);
         fab_gauge.step_regime(reg, &alg);
+        fab_local_orig.step_regime(reg, &alg_local);
+        fab_local_gauge.step_regime(reg, &alg_local);
     }
     let total_h = |fab: &relog_dc::Fabric<PhiState>| -> (f64, f64, f64) {
         let (kp, e2p, e4p) =
@@ -1341,10 +1347,15 @@ fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
         let (ke, e2e, e4e) =
             layer_energy_components_fabric(fab, alg.e_stiffness_q, alg.e_skyrme_q, true, true);
         let (he, hb) = em_energy_fabric(fab, alg.em_c2_q);
+        let hdiv = em_div_energy_fabric(fab, alg.em_c2_q);
         // Exact analytical ratio from `d(E2+E4)/dA + w_em * d(H_EM)/dA = 0`:
         // `w_em = (k_p / em_g_q) / 8`.
         let w_em = (alg.stiffness_q as f64 / alg.em_g_q as f64) / 8.0;
-        ((kp + e2p + e4p) as f64, (ke + e2e + e4e) as f64, w_em * (he + hb) as f64)
+        (
+            (kp + e2p + e4p) as f64,
+            (ke + e2e + e4e) as f64,
+            w_em * (he + hb + hdiv) as f64,
+        )
     };
     let (hp0, he0, hem0) = total_h(&fab_orig);
     let h0 = hp0 + he0 + hem0;
@@ -1353,6 +1364,8 @@ fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
     for _ in 0..30 {
         fab_orig.step_regime(reg, &alg);
         fab_gauge.step_regime(reg, &alg);
+        fab_local_orig.step_regime(reg, &alg_local);
+        fab_local_gauge.step_regime(reg, &alg_local);
         let (hpt, het, hemt) = total_h(&fab_orig);
         let ht = hpt + het + hemt;
         let drift = (ht - h0).abs() / h0.abs().max(1.0);
@@ -1365,16 +1378,16 @@ fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
         }
     }
 
-    let (he_o, hb_o) = em_energy_fabric(&fab_orig, alg.em_c2_q);
-    let (he_g, hb_g) = em_energy_fabric(&fab_gauge, alg.em_c2_q);
+    let (he_o, hb_o) = em_energy_fabric(&fab_local_orig, alg.em_c2_q);
+    let (he_g, hb_g) = em_energy_fabric(&fab_local_gauge, alg.em_c2_q);
     let em_diff = ((he_g + hb_g) - (he_o + hb_o)).abs() as f64 / (he_o + hb_o).max(1) as f64;
     let mut max_qe_diff = 0.0f64;
     for u in 0..n {
         if !s.is_trace(u) {
             continue;
         }
-        let qo = fab_orig.marks[u].state.qe;
-        let qg = fab_gauge.marks[u].state.qe;
+        let qo = fab_local_orig.marks[u].state.qe;
+        let qg = fab_local_gauge.marks[u].state.qe;
         let d0 = (qo[0] - qg[0]).abs() as f64 / Q_R as f64;
         let d3 = (qo[3] - qg[3]).abs() as f64 / Q_R as f64;
         let ro = (qo[1] as f64).hypot(qo[2] as f64) / Q_R as f64;
@@ -1446,7 +1459,7 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
         )
     };
 
-    // 1. Solve `φ` strictly through `Fabric::step_regime` (`AXIS_COULOMB` only, frozen matter):
+    // 1. Solve `φ` strictly through `Fabric::step_regime` (`AXIS_EM` only, frozen matter):
     //    `p+` (`B = +1`) -> `φ > 0`, `p-` (`B = -1`) -> `φ < 0`, `e-` (`L = +1`) -> `φ < 0`.
     let solve_phi = |layer: u8, sign: f64| -> (PhiSpace, Vec<f64>) {
         let mut s = base.clone();
@@ -1464,13 +1477,10 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
                 s.fabric.marks[u].prev.qe = q;
             }
         }
-        let alg = PhiAlgebra::default()
-            .with_electron(64, 0, Q_SCALE, 0, 0, 0)
-            .with_coulomb(2048, 512, 8, 64, 128);
         let reg = s.fabric.add_regime(
             RegimeSpec {
                 tag: 95,
-                active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_COULOMB],
+                active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_EM],
                 ..Default::default()
             },
             PhiState::rest(),
@@ -1485,7 +1495,8 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
             ..FieldConfig::default()
         })
         .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_coulomb(2048, 512, 8, 64, 0);
+        .with_em(256, 64, 0)
+        .with_em_charge(512, 4, 256, 0);
         for _ in 0..80 {
             s.fabric.step_regime(reg, &alg_phi_only);
         }
@@ -1502,7 +1513,6 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
             .zip(&shell_cnt)
             .map(|(&sm, &ct)| if ct > 0 { sm / ct as f64 } else { 0.0 })
             .collect();
-        let _ = alg;
         (s, prof)
     };
 
@@ -1537,20 +1547,29 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
         ..FieldConfig::default()
     })
     .with_electron(64, 0, Q_SCALE, 0, 0, 0)
-    .with_coulomb(2048, 512, 8, 64, 1024);
+    .with_em(256, 64, 0)
+    .with_em_charge(512, 4, 256, 1024);
 
-    let axes_var = [AXIS_E2, AXIS_ELECTRON, AXIS_COULOMB];
+    let axes_var = [AXIS_E2, AXIS_ELECTRON, AXIS_EM];
     let mut fc_sum = vec![[0i64; 4]; n];
     for h in &s_var.fabric.holds {
         if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 4 {
             let [a, b, c, d] = [h.members[0], h.members[1], h.members[2], h.members[3]];
-            let out = alg_var.diff3_feedback(
+            let (out, _) = alg_var.quad_hold_feedback(
                 [
                     &s_var.fabric.marks[a].state,
                     &s_var.fabric.marks[b].state,
                     &s_var.fabric.marks[c].state,
                     &s_var.fabric.marks[d].state,
                 ],
+                [
+                    &s_var.fabric.marks[a].prev,
+                    &s_var.fabric.marks[b].prev,
+                    &s_var.fabric.marks[c].prev,
+                    &s_var.fabric.marks[d].prev,
+                ],
+                [0; 6],
+                [0; 6],
                 &axes_var,
             );
             for (k, &m_id) in [a, b, c, d].iter().enumerate() {
@@ -1624,7 +1643,7 @@ fn bell_11d_two_regime_cpu_vs_gpu_bit_exact() {
     let reg_field = cpu.fabric.add_regime(
         RegimeSpec {
             tag: 211,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
@@ -1651,7 +1670,7 @@ fn bell_11d_two_regime_cpu_vs_gpu_bit_exact() {
         pion_m_q: 8,
         v4_q: 0,
     })
-    .with_u1(192, 0, 256);
+    .with_em(192, 0, 256);
 
     let mut batch = relog_phi::core::gpu::GpuBatch::new();
     for t in 1..=20 {
@@ -1705,7 +1724,7 @@ fn bell_11d_two_regime_cpu_vs_gpu_bit_exact() {
         let rf = s.fabric.add_regime(
             RegimeSpec {
                 tag: 211,
-                active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+                active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
                 ..Default::default()
             },
             PhiState::rest(),
@@ -1800,9 +1819,9 @@ fn photoeffect_10c_two_regime_cpu_vs_gpu_bit_exact() {
         v4_q: 0,
     })
     .with_electron(128, 1200, 4096, 8, 0, 0)
-    .with_coulomb(512, 16, 4, 128, 256)
+    .with_em(192, 16, 0)
+    .with_em_charge(16, 4, 128, 256)
     .with_isospin(256, 3600, 64, 0, 0)
-    .with_u1(192, 16, 0)
     .with_quantum(12, 4_000, 100, 10)
     .with_quantum_windows(2, 4);
 
@@ -1816,10 +1835,9 @@ fn photoeffect_10c_two_regime_cpu_vs_gpu_bit_exact() {
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_ISOSPIN,
                 AXIS_WEAK,
-                AXIS_U1,
                 AXIS_QUANTUM,
                 AXIS_DAMP,
             ],
@@ -1840,10 +1858,9 @@ fn photoeffect_10c_two_regime_cpu_vs_gpu_bit_exact() {
                 AXIS_ELECTRON,
                 AXIS_E4,
                 AXIS_V4,
-                AXIS_COULOMB,
+                AXIS_EM,
                 AXIS_ISOSPIN,
                 AXIS_WEAK,
-                AXIS_U1,
                 AXIS_DAMP,
             ],
             ..Default::default()
@@ -1903,10 +1920,10 @@ fn audit2_kernel_and_gpu_edge_case_regressions() {
     }
 
     // 3. `diff1_on_hold` continuity at `hold_val == 0` vs `hold_val != 0` without `AXIS_E2`.
-    let alg_el = PhiAlgebra::default().with_u1(128, 0, 0);
+    let alg_el = PhiAlgebra::default().with_em(128, 0, 0);
     let sa = PhiState::with_pair([Q_R, 0, 0, 0], [Q_R, 0, 0, 0], false);
     let sb = PhiState::with_pair([0, Q_R, 0, 0], [0, Q_R, 0, 0], false);
-    let axes_el_u1 = [AXIS_U1, AXIS_ELECTRON];
+    let axes_el_u1 = [AXIS_EM, AXIS_ELECTRON];
     let (d0, _, m0) = alg_el.diff1_on_hold(&sa, &sb, 0, 0, &axes_el_u1);
     let (d1, _, m1) = alg_el.diff1_on_hold(&sa, &sb, 1, 0, &axes_el_u1);
     assert_eq!(d0.dp, d1.dp, "dp must not jump discontinuously when hold_val crosses 0");

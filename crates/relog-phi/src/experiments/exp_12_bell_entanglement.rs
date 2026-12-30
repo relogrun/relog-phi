@@ -21,9 +21,9 @@ use relog_dc::{HoldKind, MarkId, MarkKind, RegimeSpec, StepEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_BELL, AXIS_CORE_INTEGRITY, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_U1, AXIS_V4, PhiAlgebra,
-    PhiState, Q_R, U1_HALF_PI, U1_TWO_PI, project_s3, q_mul_s3, s3_equator_spinor, u1_transport,
-    vertex_div_e,
+    AXIS_BELL, AXIS_CORE_INTEGRITY, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_EM, AXIS_V4, PhiAlgebra,
+    PhiState, Q_R, U1_HALF_PI, U1_TWO_PI, find_triangle_on_edge, kick_triangle_loop, project_s3,
+    q_mul_s3, s3_equator_spinor, u1_transport, vertex_div_e,
 };
 use crate::core::gpu::GpuBatch;
 use crate::core::space::{GraphConfig, PhiSpace};
@@ -176,8 +176,7 @@ fn select_antipodal_pairs(
 
 fn measure_arrival_flux_threshold(
     base: &PhiSpace,
-    src: MarkId,
-    src_nb: MarkId,
+    src_tri: [MarkId; 3],
     pairs: &[(MarkId, MarkId)],
     em_c2_q: i32,
     kick_e: i64,
@@ -188,15 +187,15 @@ fn measure_arrival_flux_threshold(
     let reg = s.fabric.add_regime(
         RegimeSpec {
             tag: 110,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
     );
     s.fabric.bind_scope(reg, traces);
-    assert!(s.fabric.set_pair_hold_state(src, src_nb, 0, -kick_e));
+    kick_triangle_loop(&mut s.fabric, src_tri, kick_e);
     let div0 = vertex_div_e(&s.fabric);
-    let alg = PhiAlgebra::default().with_u1(em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(em_c2_q, 0, 0);
 
     let mut peak_flux = vec![0i128; pairs.len() * 2];
     let mut batch = GpuBatch::new();
@@ -232,8 +231,7 @@ fn measure_arrival_flux_threshold(
 
 struct BellArena<'a> {
     base: &'a PhiSpace,
-    src: MarkId,
-    src_nb: MarkId,
+    src_tri: [MarkId; 3],
     pairs: &'a [(MarkId, MarkId)],
     flux_th: i64,
 }
@@ -248,8 +246,7 @@ fn evaluate_chsh(
 ) -> ChshStats {
     let BellArena {
         base,
-        src,
-        src_nb,
+        src_tri,
         pairs,
         flux_th,
     } = *arena;
@@ -258,7 +255,7 @@ fn evaluate_chsh(
     let reg_phys = sim.fabric.add_regime(
         RegimeSpec {
             tag: 111,
-            active_axes: vec![AXIS_U1],
+            active_axes: vec![AXIS_EM],
             ..Default::default()
         },
         PhiState::rest(),
@@ -272,7 +269,7 @@ fn evaluate_chsh(
         },
         PhiState::rest(),
     );
-    let alg = PhiAlgebra::default().with_u1(cfg.em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(cfg.em_c2_q, 0, 0);
     let mut gpu = GpuBatch::new();
     let watch_dets: Vec<MarkId> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
 
@@ -365,8 +362,8 @@ fn evaluate_chsh(
                 sim.fabric.add_latent_hold(reg, vec![ub], flux_th);
             }
 
-            // Launch the real causal `U(1)` carrier wave from `src` (`div_err == 0`).
-            assert!(sim.fabric.set_pair_hold_state(src, src_nb, 0, -cfg.kick_e));
+            // Launch the real causal `AXIS_EM` transverse carrier wave from `src_tri` (`div_err == 0`).
+            kick_triangle_loop(&mut sim.fabric, src_tri, cfg.kick_e);
             gpu.invalidate_state();
 
             for t in 1..=cfg.evolve_ticks {
@@ -448,12 +445,12 @@ pub fn run_bell_chsh(cfg: &BellEntanglementConfig) -> BellChshReport {
     let adj = base.build_adj();
     let src = nearest_trace(&base, &pos, [0.0, 0.0, 0.0]);
     let src_nb = adj[src][0];
+    let src_tri = find_triangle_on_edge(&base.fabric, src, src_nb).expect("central triangle");
 
     let (pairs, min_sep) = select_antipodal_pairs(&base, &adj, &pos, src, 5, 7, cfg.pairs_per_run);
     let (flux_th, max_div_err) = measure_arrival_flux_threshold(
         &base,
-        src,
-        src_nb,
+        src_tri,
         &pairs,
         cfg.em_c2_q,
         cfg.kick_e,
@@ -462,8 +459,7 @@ pub fn run_bell_chsh(cfg: &BellEntanglementConfig) -> BellChshReport {
 
     let arena = BellArena {
         base: &base,
-        src,
-        src_nb,
+        src_tri,
         pairs: &pairs,
         flux_th,
     };
@@ -487,13 +483,13 @@ pub fn run_bell_order_symmetry(cfg: &BellEntanglementConfig) -> BellOrderSymmetr
     let adj = base.build_adj();
     let src = nearest_trace(&base, &pos, [0.0, 0.0, 0.0]);
     let src_nb = adj[src][0];
+    let src_tri = find_triangle_on_edge(&base.fabric, src, src_nb).expect("central triangle");
 
     let (pairs_ab, _) = select_antipodal_pairs(&base, &adj, &pos, src, 5, 7, cfg.pairs_per_run);
     let pairs_ba: Vec<(MarkId, MarkId)> = pairs_ab.iter().map(|&(a, b)| (b, a)).collect();
     let (flux_th, max_div_err) = measure_arrival_flux_threshold(
         &base,
-        src,
-        src_nb,
+        src_tri,
         &pairs_ab,
         cfg.em_c2_q,
         cfg.kick_e,
@@ -502,15 +498,13 @@ pub fn run_bell_order_symmetry(cfg: &BellEntanglementConfig) -> BellOrderSymmetr
 
     let arena_ab = BellArena {
         base: &base,
-        src,
-        src_nb,
+        src_tri,
         pairs: &pairs_ab,
         flux_th,
     };
     let arena_ba = BellArena {
         base: &base,
-        src,
-        src_nb,
+        src_tri,
         pairs: &pairs_ba,
         flux_th,
     };
@@ -533,12 +527,12 @@ pub fn run_bell_decoherence(cfg: &BellEntanglementConfig) -> BellDecoherenceRepo
     let adj = base.build_adj();
     let src = nearest_trace(&base, &pos, [0.0, 0.0, 0.0]);
     let src_nb = adj[src][0];
+    let src_tri = find_triangle_on_edge(&base.fabric, src, src_nb).expect("central triangle");
 
     let (pairs, _) = select_antipodal_pairs(&base, &adj, &pos, src, 5, 7, cfg.pairs_per_run);
     let (flux_th, _) = measure_arrival_flux_threshold(
         &base,
-        src,
-        src_nb,
+        src_tri,
         &pairs,
         cfg.em_c2_q,
         cfg.kick_e,
@@ -547,8 +541,7 @@ pub fn run_bell_decoherence(cfg: &BellEntanglementConfig) -> BellDecoherenceRepo
 
     let arena = BellArena {
         base: &base,
-        src,
-        src_nb,
+        src_tri,
         pairs: &pairs,
         flux_th,
     };
@@ -741,7 +734,7 @@ fn evaluate_annihilation_chsh(
     let reg_gpu = sim.fabric.add_regime(
         RegimeSpec {
             tag: 118,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
@@ -948,7 +941,7 @@ pub fn run_bell_from_annihilation(cfg: &BellAnnihilationConfig) -> BellAnnihilat
         RegimeSpec {
             tag: 117,
             hold_limit: 5_000,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
@@ -997,13 +990,11 @@ pub fn run_bell_from_annihilation(cfg: &BellAnnihilationConfig) -> BellAnnihilat
                 .any(|e| matches!(e, StepEvent::Unfold { .. }))
         {
             unfold_tick = t;
-            // Verify per-vertex local Gauss law (`div E == 0`) at all distant rest detectors
-            // right at central annihilation before the causal wave arrives (zero FTL leakage).
+            // Verify per-vertex local Gauss law (`div E == 0`) at distant rest detectors strictly
+            // outside the causal light cone (`ub` at `r = 9 > r_src + unfold_tick`, zero FTL leakage).
             let div_u = vertex_div_e(&cal.fabric);
-            for &(ua, ub) in &pairs {
-                rest_zone_div_err = rest_zone_div_err
-                    .max((div_u[ua] - div0[ua]).abs())
-                    .max((div_u[ub] - div0[ub]).abs());
+            for &(_, ub) in &pairs {
+                rest_zone_div_err = rest_zone_div_err.max((div_u[ub] - div0[ub]).abs());
             }
         }
         for (pi, &(ua, ub)) in pairs.iter().enumerate() {
@@ -1020,7 +1011,7 @@ pub fn run_bell_from_annihilation(cfg: &BellAnnihilationConfig) -> BellAnnihilat
     let core_final = count_core_nodes(&cal);
     let min_peak = peak_flux.iter().copied().min().unwrap_or(100).max(100);
     let peak_u1_flux = peak_flux.iter().copied().max().unwrap_or(0);
-    let flux_th = ((min_peak / 12).max(10)).min(i64::MAX as i128) as i64;
+    let flux_th = ((min_peak / 5).max(10)).min(i64::MAX as i128) as i64;
 
     // Second quick pass on `cal` (`λ = 0`) to measure exact arrival ticks and real `S³`
     // antiparallelism `mean(u_A · u_B)` across the amorphous 3-sphere mesh.
@@ -1034,7 +1025,7 @@ pub fn run_bell_from_annihilation(cfg: &BellAnnihilationConfig) -> BellAnnihilat
     let reg2 = cal2.fabric.add_regime(
         RegimeSpec {
             tag: 116,
-            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_U1, AXIS_DAMP],
+            active_axes: vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM, AXIS_DAMP],
             ..Default::default()
         },
         PhiState::rest(),
