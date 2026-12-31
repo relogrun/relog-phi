@@ -22,9 +22,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
     AXIS_BELL, AXIS_CORE_INTEGRITY, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_EM, AXIS_V4, PhiAlgebra,
-    PhiState, Q_R, U1_HALF_PI, U1_TWO_PI, find_triangle_on_edge, kick_triangle_loop, project_s3,
-    q_mul_s3, s3_equator_spinor, u1_transport, vertex_div_e,
+    PhiState, Q_R, U1_HALF_PI, U1_TWO_PI, div_round_i64, find_triangle_on_edge, int_cos_sin_q16,
+    kick_triangle_loop, project_s3, q_mul_s3, s3_equator_spinor, vertex_div_e,
 };
+
+/// Rotate the `(q1, q2)` internal fiber plane of an `S³` state by Q16 angle `angle_q`.
+#[inline]
+fn rotate_q12(q: [i32; 4], angle_q: i64) -> [i32; 4] {
+    if angle_q == 0 {
+        return q;
+    }
+    let (c, s) = int_cos_sin_q16(angle_q);
+    let qr = Q_R as i64;
+    let q1 = div_round_i64(q[1] as i64 * c - q[2] as i64 * s, qr).clamp(-qr, qr) as i32;
+    let q2 = div_round_i64(q[1] as i64 * s + q[2] as i64 * c, qr).clamp(-qr, qr) as i32;
+    [q[0], q1, q2, q[3]]
+}
 use crate::core::gpu::GpuBatch;
 use crate::core::space::{GraphConfig, PhiSpace};
 use crate::experiments::exp_01_metric::bfs_dist;
@@ -195,7 +208,7 @@ fn measure_arrival_flux_threshold(
     s.fabric.bind_scope(reg, traces);
     kick_triangle_loop(&mut s.fabric, src_tri, kick_e);
     let div0 = vertex_div_e(&s.fabric);
-    let alg = PhiAlgebra::default().with_em(em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(em_c2_q, 0);
 
     let mut peak_flux = vec![0i128; pairs.len() * 2];
     let mut batch = GpuBatch::new();
@@ -269,7 +282,7 @@ fn evaluate_chsh(
         },
         PhiState::rest(),
     );
-    let alg = PhiAlgebra::default().with_em(cfg.em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(cfg.em_c2_q, 0);
     let mut gpu = GpuBatch::new();
     let watch_dets: Vec<MarkId> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
 
@@ -578,7 +591,7 @@ pub struct BellAnnihilationConfig {
     pub pion_m_q: i32,
     pub keep_bulk_q: i32,
     pub em_c2_q: i32,
-    pub em_g_q: i32,
+    pub coul_g_q: i32,
     pub evolve_ticks: usize,
     pub runs_per_setting: usize,
     pub pairs_per_run: usize,
@@ -711,7 +724,7 @@ fn evaluate_annihilation_chsh(
         pion_m_q: cfg.pion_m_q,
         keep_bulk_q: cfg.keep_bulk_q,
         em_c2_q: cfg.em_c2_q,
-        em_g_q: cfg.em_g_q,
+        coul_g_q: cfg.coul_g_q,
         ..PhiAlgebra::default()
     };
 
@@ -785,7 +798,7 @@ fn evaluate_annihilation_chsh(
             // Random initial `SO(2)` fiber orientation `λ ∈ [0, 2π)` of the central `(+1, -1)` pair.
             let lam = (sm64(h_run) % (U1_TWO_PI as u64)) as i64;
             for &u in &traces {
-                let q = u1_transport(q_template[u], lam);
+                let q = rotate_q12(q_template[u], lam);
                 let st = PhiState::with_q(q, false);
                 sim.fabric.marks[u].state = st;
                 sim.fabric.marks[u].prev = st;
@@ -965,7 +978,7 @@ pub fn run_bell_from_annihilation(cfg: &BellAnnihilationConfig) -> BellAnnihilat
         pion_m_q: cfg.pion_m_q,
         keep_bulk_q: cfg.keep_bulk_q,
         em_c2_q: cfg.em_c2_q,
-        em_g_q: cfg.em_g_q,
+        coul_g_q: cfg.coul_g_q,
         ..PhiAlgebra::default()
     };
 

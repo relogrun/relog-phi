@@ -233,10 +233,8 @@ pub struct PhiAlgebra {
     pub merge_ke_th: i64,
     /// Unified EM stiffness `c²_em` in units of `1 / Q_SCALE` (active on `AXIS_EM`).
     pub em_c2_q: i32,
-    /// `U(1)` 3-ary holonomy retention damping `γ / Q_SCALE` (preserves `div E = ρ` bit-for-bit).
+    /// EM curvature/divergence retention damping `γ / Q_SCALE` (`0` bias on static fields).
     pub em_damp_q: i32,
-    /// `S³ -> U(1)` gauge-invariant Noether current coupling `g² / Q_SCALE`.
-    pub em_g_q: i32,
     /// Pion mass coupling `m_π²` in Q16 acceleration units (`f_π[0] = pion_m_q` on `AXIS_V4`).
     pub pion_m_q: i32,
     /// Lightly Bound Skyrme potential `V₄` gain `μ₄` in Q16 units on `((1 - q₀/R)/2)⁴` (`AXIS_V4`).
@@ -251,8 +249,6 @@ pub struct PhiAlgebra {
     pub e_pion_m_q: i32,
     /// Electronic `S³_e` potential `V₄` gain in Q16 units (`AXIS_V4`).
     pub e_v4_q: i32,
-    /// `S³_e -> U(1)` gauge-invariant Noether current coupling `g_e² / Q_SCALE` (enters with `-J_L`).
-    pub em_ge_q: i32,
     /// Scalar potential `φ` radiative damping `γ_φ / Q_SCALE` (`AXIS_EM`).
     pub coul_damp_q: i32,
     /// Optional infrared Yukawa mass `m²_φ / Q_SCALE` (anchors zero of `φ` on closed `S³` for `Q ≠ 0`).
@@ -295,7 +291,6 @@ impl PhiAlgebra {
             merge_ke_th: 0,
             em_c2_q: 0,
             em_damp_q: 0,
-            em_g_q: 0,
             pion_m_q: cfg.pion_m_q,
             v4_q: cfg.v4_q,
             e_stiffness_q: 0,
@@ -303,7 +298,6 @@ impl PhiAlgebra {
             e_keep_bulk_q: Q_SCALE,
             e_pion_m_q: 0,
             e_v4_q: 0,
-            em_ge_q: 0,
             coul_damp_q: 0,
             coul_m2_q: 0,
             coul_g_q: 0,
@@ -381,10 +375,9 @@ impl PhiAlgebra {
     }
 
     #[inline]
-    pub const fn with_em(mut self, em_c2_q: i32, em_damp_q: i32, em_g_q: i32) -> Self {
+    pub const fn with_em(mut self, em_c2_q: i32, em_damp_q: i32) -> Self {
         self.em_c2_q = em_c2_q;
         self.em_damp_q = em_damp_q;
-        self.em_g_q = em_g_q;
         self
     }
 
@@ -403,14 +396,12 @@ impl PhiAlgebra {
         e_keep_bulk_q: i32,
         e_pion_m_q: i32,
         e_v4_q: i32,
-        em_ge_q: i32,
     ) -> Self {
         self.e_stiffness_q = e_stiffness_q;
         self.e_skyrme_q = e_skyrme_q;
         self.e_keep_bulk_q = e_keep_bulk_q;
         self.e_pion_m_q = e_pion_m_q;
         self.e_v4_q = e_v4_q;
-        self.em_ge_q = em_ge_q;
         self
     }
 
@@ -535,7 +526,6 @@ impl Default for PhiAlgebra {
             merge_ke_th: 0,
             em_c2_q: 0,
             em_damp_q: 0,
-            em_g_q: 0,
             pion_m_q: 0,
             v4_q: 0,
             e_stiffness_q: 0,
@@ -543,7 +533,6 @@ impl Default for PhiAlgebra {
             e_keep_bulk_q: Q_SCALE,
             e_pion_m_q: 0,
             e_v4_q: 0,
-            em_ge_q: 0,
             coul_damp_q: 0,
             coul_m2_q: 0,
             coul_g_q: 0,

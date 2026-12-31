@@ -79,8 +79,6 @@ pub struct EmParams {
     pub em_c2_q: i32,
     /// Gauge curvature/divergence retention damping `γ_em / 4096` (`0` bias on static fields).
     pub em_damp_q: i32,
-    /// Optional minimal `U(1)` phase-transport current coupling `g² / 4096` (Aharonov–Bohm / `08`).
-    pub em_g_q: i32,
     /// Scalar potential `φ` radiative damping `γ_φ / 4096`.
     pub coul_damp_q: i32,
     /// Optional infrared Yukawa screening mass `m²_φ / 4096`.
@@ -107,8 +105,6 @@ pub struct ElectronParams {
     pub e_pion_m_q: i32,
     /// Electronic `V₄` potential gain in Q16 units (`AXIS_V4`).
     pub e_v4_q: i32,
-    /// `S³_e -> U(1)` Noether current coupling `g_e² / 4096` (opposite sign `-J_L`).
-    pub em_ge_q: i32,
 }
 
 impl Default for ElectronParams {
@@ -120,7 +116,6 @@ impl Default for ElectronParams {
             e_keep_bulk_q: Q_SCALE,
             e_pion_m_q: 0,
             e_v4_q: 0,
-            em_ge_q: 0,
         }
     }
 }
@@ -222,25 +217,15 @@ impl ModelParams {
         if self.baryon.enabled {
             self.baryon.to_field_config().validate()?;
         }
-        if self.em.enabled {
-            if self.em.em_c2_q < 0
+        if self.em.enabled
+            && (self.em.em_c2_q < 0
                 || self.em.em_damp_q < 0
-                || self.em.em_g_q < 0
                 || self.em.coul_damp_q < 0
                 || self.em.coul_m2_q < 0
                 || self.em.coul_g_q < 0
-                || self.em.coul_f_q < 0
-            {
-                return Err("EM parameters must be >= 0".into());
-            }
-            let has_phase_j = self.em.em_g_q != 0 || (self.electron.enabled && self.electron.em_ge_q != 0);
-            let has_quad_em = self.em.coul_g_q != 0 || self.em.coul_f_q != 0;
-            if has_phase_j && has_quad_em {
-                return Err(
-                    "cannot mix minimal U(1) phase current (em_g_q/em_ge_q) with 4-ary topological 4-current (coul_g_q/coul_f_q)"
-                        .into(),
-                );
-            }
+                || self.em.coul_f_q < 0)
+        {
+            return Err("EM parameters must be >= 0".into());
         }
         if self.electron.enabled {
             if self.electron.e_stiffness_q <= 0 || self.electron.e_skyrme_q < 0 {
@@ -252,11 +237,8 @@ impl ModelParams {
                     self.electron.e_keep_bulk_q
                 ));
             }
-            if self.electron.e_pion_m_q < 0
-                || self.electron.e_v4_q < 0
-                || self.electron.em_ge_q < 0
-            {
-                return Err("electronic potential and EM coupling must be >= 0".into());
+            if self.electron.e_pion_m_q < 0 || self.electron.e_v4_q < 0 {
+                return Err("electronic potential parameters must be >= 0".into());
             }
         }
         if self.weak.enabled {
@@ -312,7 +294,7 @@ impl ModelParams {
         alg.merge_ke_th = self.merge_ke_th;
         if self.em.enabled {
             alg = alg
-                .with_em(self.em.em_c2_q, self.em.em_damp_q, self.em.em_g_q)
+                .with_em(self.em.em_c2_q, self.em.em_damp_q)
                 .with_em_charge(
                     self.em.coul_damp_q,
                     self.em.coul_m2_q,
@@ -327,7 +309,6 @@ impl ModelParams {
                 self.electron.e_keep_bulk_q,
                 self.electron.e_pion_m_q,
                 self.electron.e_v4_q,
-                self.electron.em_ge_q,
             );
         }
         if self.weak.enabled {
@@ -428,9 +409,7 @@ pub enum ModelPreset {
     MaxwellU1,
     /// Level 07 / `AME2020`: Lightly bound Skyrme nuclei (`m_π + V₄`) with positive `bindH`.
     NucleiV4,
-    /// Level 08: Two-layer `S³_p × S³_e + U(1)` proto-chemistry (`H`, `He`, `Li`, `H₂`, `LiH`).
-    ChemistryU1,
-    /// Level 09: Two-layer matter coupled via unified 4-potential `(φ, A_e)` 4-current and Lorentz force.
+    /// Levels 08–09: Two-layer atoms and proto-chemistry (`¹H`, `He`, `Li`, `H₂`, `LiH`) on unified 4-potential `(φ, A_e)`.
     Chemistry4Pot,
     /// Level 10: Weak isospin `(p⁺, n⁰)`, real isotopes (`²H`, `⁴He`), and free neutron beta decay.
     BetaDecay,
@@ -448,7 +427,6 @@ impl ModelPreset {
         ModelPreset::Solitons,
         ModelPreset::MaxwellU1,
         ModelPreset::NucleiV4,
-        ModelPreset::ChemistryU1,
         ModelPreset::Chemistry4Pot,
         ModelPreset::BetaDecay,
         ModelPreset::QuantumPhoton,
@@ -462,7 +440,6 @@ impl ModelPreset {
             Self::Solitons => "solitons",
             Self::MaxwellU1 => "maxwell_u1",
             Self::NucleiV4 => "nuclei_v4",
-            Self::ChemistryU1 => "chemistry_u1",
             Self::Chemistry4Pot => "chemistry_4pot",
             Self::BetaDecay => "beta_decay",
             Self::QuantumPhoton => "quantum_photon",
@@ -477,8 +454,7 @@ impl ModelPreset {
             Self::Solitons => "04-05",
             Self::MaxwellU1 => "06",
             Self::NucleiV4 => "07 / AME2020",
-            Self::ChemistryU1 => "08",
-            Self::Chemistry4Pot => "09",
+            Self::Chemistry4Pot => "08-09",
             Self::BetaDecay => "10",
             Self::QuantumPhoton => "11",
             Self::BellEntanglement => "12",
@@ -492,11 +468,10 @@ impl ModelPreset {
             Self::Solitons => "Autonomous S³ Skyrme solitons (E₂ + E₄), B ∈ ℤ, spin 720°",
             Self::MaxwellU1 => "Unified covariant AXIS_EM 4-potential (φ, A_e) with 0-bit div E = 0 free waves",
             Self::NucleiV4 => "Virial-balanced Lightly Bound Skyrme nuclei (m_π + V₄, bindH > 0)",
-            Self::ChemistryU1 => "Two-layer S³_p × S³_e coupled via U(1) parallel phase transport on AXIS_EM",
-            Self::Chemistry4Pot => "Two-layer matter coupled via unified AXIS_EM 4-current (ρ_Q, J_Q) and Lorentz force",
+            Self::Chemistry4Pot => "Two-layer atoms and chemistry coupled via unified AXIS_EM 4-current (ρ_Q, J_Q) and Lorentz force",
             Self::BetaDecay => "Weak isospin doublet (p⁺, n⁰), real isotopes, and n⁰ -> p⁺ + e⁻ + ν̄",
-            Self::QuantumPhoton => "U(1) Maxwell waves + HoldKind::Latent single-click photoeffect",
-            Self::BellEntanglement => "U(1) causal wave + 2-partner HoldKind::Latent Hopf spin-1/2",
+            Self::QuantumPhoton => "AXIS_EM waves + HoldKind::Latent single-click photoeffect",
+            Self::BellEntanglement => "AXIS_EM causal wave + 2-partner HoldKind::Latent Hopf spin-1/2",
         }
     }
 
@@ -516,7 +491,6 @@ impl ModelPreset {
                     enabled: false,
                     em_c2_q: 0,
                     em_damp_q: 0,
-                    em_g_q: 0,
                     coul_damp_q: 0,
                     coul_m2_q: 0,
                     coul_g_q: 0,
@@ -529,7 +503,6 @@ impl ModelPreset {
                     e_keep_bulk_q: Q_SCALE,
                     e_pion_m_q: 0,
                     e_v4_q: 0,
-                    em_ge_q: 0,
                 },
                 weak: WeakIsospinParams {
                     enabled: false,
@@ -599,7 +572,6 @@ impl ModelPreset {
                     enabled: true,
                     em_c2_q: 128,
                     em_damp_q: 0,
-                    em_g_q: 0,
                     coul_damp_q: 0,
                     coul_m2_q: 0,
                     coul_g_q: 0,
@@ -616,37 +588,6 @@ impl ModelPreset {
                     keep_bulk_q: 3800,
                     pion_m_q: 3,
                     v4_q: 120,
-                };
-                p
-            }
-            Self::ChemistryU1 => {
-                let mut p = Self::Waves.params();
-                p.baryon = BaryonParams {
-                    enabled: true,
-                    stiffness_q: 64,
-                    skyrme_q: 2600,
-                    keep_bulk_q: 3820,
-                    pion_m_q: 16,
-                    v4_q: 100,
-                };
-                p.em = EmParams {
-                    enabled: true,
-                    em_c2_q: 320,
-                    em_damp_q: 160,
-                    em_g_q: 4,
-                    coul_damp_q: 0,
-                    coul_m2_q: 0,
-                    coul_g_q: 0,
-                    coul_f_q: 0,
-                };
-                p.electron = ElectronParams {
-                    enabled: true,
-                    e_stiffness_q: 32,
-                    e_skyrme_q: 3600,
-                    e_keep_bulk_q: 3860,
-                    e_pion_m_q: 8,
-                    e_v4_q: 40,
-                    em_ge_q: 2,
                 };
                 p
             }
@@ -667,13 +608,11 @@ impl ModelPreset {
                     e_keep_bulk_q: 3900,
                     e_pion_m_q: 8,
                     e_v4_q: 40,
-                    em_ge_q: 0,
                 };
                 p.em = EmParams {
                     enabled: true,
                     em_c2_q: 512,
                     em_damp_q: 64,
-                    em_g_q: 0,
                     coul_damp_q: 512,
                     coul_m2_q: 6,
                     coul_g_q: 256,
@@ -700,7 +639,6 @@ impl ModelPreset {
                     enabled: true,
                     em_c2_q: 256,
                     em_damp_q: 96,
-                    em_g_q: 0,
                     coul_damp_q: 0,
                     coul_m2_q: 0,
                     coul_g_q: 0,
@@ -724,7 +662,6 @@ impl ModelPreset {
                     enabled: true,
                     em_c2_q: 256,
                     em_damp_q: 0,
-                    em_g_q: 0,
                     coul_damp_q: 0,
                     coul_m2_q: 0,
                     coul_g_q: 0,

@@ -1,10 +1,9 @@
 //! Experiment 06: Unified covariant electromagnetism `AXIS_EM` (`φ, A_e`) inside `relog-dc`.
 //!
-//! All dynamics (electrostatic Coulomb `φ` from topological charge `det4`, lossless transverse
-//! Maxwell `E ↔ B` waves with `div E == 0`, 4D covariant Lorenz-gauge invariance, Noether
-//! radiation, and Aharonov–Bohm phase) run strictly inside `relog_dc::Fabric::step_regime` with
-//! zero spatial coordinates, zero floating-point arithmetic in the engine, and zero external
-//! Poisson/Maxwell solvers.
+//! All dynamics (electrostatic Coulomb `φ` from topological charge `det4`, attraction/repulsion
+//! of topological charge pairs, and lossless transverse Maxwell `E ↔ B` waves with `div E == 0`)
+//! run strictly inside `relog_dc::Fabric::step_regime` with zero spatial coordinates, zero
+//! floating-point arithmetic in the engine, and zero external Poisson/Maxwell solvers.
 
 use std::collections::VecDeque;
 
@@ -12,12 +11,11 @@ use relog_dc::{Fabric, HoldKind, MarkId, RegimeSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_E2, AXIS_ELECTRON, AXIS_EM, FieldConfig, PhiAlgebra, PhiState, Q_R, U1_PI, U1_TWO_PI,
-    em_energy_fabric, kick_velocity, project_s3, u1_transport, vertex_div_e,
+    AXIS_E2, AXIS_ELECTRON, AXIS_EM, FieldConfig, PhiAlgebra, PhiState, Q_R, em_energy_fabric,
+    project_s3, vertex_div_e,
 };
 use crate::core::gpu::GpuBatch;
 use crate::core::gpu::step_regime_accelerated;
-use crate::core::rng::Rng;
 use crate::core::space::{GraphConfig, PhiSpace};
 use crate::experiments::exp_01_metric::bfs_dist;
 use crate::experiments::exp_04_solitons::closed_s3_tangent_coords;
@@ -108,27 +106,6 @@ pub struct MaxwellWaveReport {
     pub c_em: f64,
     pub c_em_r2: f64,
     pub max_wave_r: usize,
-}
-
-/// Quantitative report for Experiment 06D (`S³ + U(1)` gauge invariance, Noether radiation, AB phase).
-#[derive(Clone, Debug)]
-pub struct CoupledU1Report {
-    /// Relative difference of gauge-invariant `H_E + H_B` under random local `U(1)` gauge transform.
-    pub gauge_em_rel_diff: f64,
-    /// RMS relative difference of neutral `q0, q3` & charged radius `sqrt(q1²+q2²)` under gauge transform.
-    pub gauge_matter_rms_diff: f64,
-    /// Max single-trace relative difference across all traces under gauge transform.
-    pub gauge_matter_max_diff: f64,
-    /// Spontaneous `(H_E, H_B)` radiated by oscillating charged `S³` matter (`em_g_q > 0`).
-    pub radiated_he: i64,
-    pub radiated_hb: i64,
-    /// Control `(H_E, H_B)` with `em_g_q = 0`.
-    pub control_he: i64,
-    pub control_hb: i64,
-    /// Aharonov–Bohm detector intensities `(I(0), I(π), I(2π))` on a 2-path `U(1)` interferometer.
-    pub ab_i_zero: i64,
-    pub ab_i_pi: i64,
-    pub ab_i_two_pi: i64,
 }
 
 /// Find a shortest unweighted BFS path `[src, ..., dst]` in `adj` (purely relational).
@@ -339,7 +316,7 @@ pub fn run_gauss_coulomb(cfg: &GaussConfig) -> GaussReport {
         keep_bulk_q: 4096,
         ..FieldConfig::default()
     })
-    .with_em(em_c2_eff, phi_damp, 0)
+    .with_em(em_c2_eff, phi_damp)
     .with_em_charge(phi_damp, 0, 4096, 0);
     step_regime_accelerated(&mut space.fabric, reg, &alg, cfg.relax_ticks);
 
@@ -499,8 +476,8 @@ pub fn run_coulomb_pairs(seed: u32, target_nodes: usize, relax_ticks: usize) -> 
         keep_bulk_q: 4096,
         ..FieldConfig::default()
     })
-    .with_electron(0, 0, 4096, 0, 0, 0)
-    .with_em(512, 768, 0)
+    .with_electron(0, 0, 4096, 0, 0)
+    .with_em(512, 768)
     .with_em_charge(768, 0, 8192, 0);
 
     // Charge A lives on `S³_p` (`+1` at `a`, `-1` at `sink_a`); Charge B lives on `S³_e`
@@ -634,7 +611,7 @@ pub fn run_maxwell_wave(cfg: &MaxwellWaveConfig) -> MaxwellWaveReport {
     let traces: Vec<MarkId> = (0..n).filter(|&u| space.is_trace(u)).collect();
     space.fabric.bind_scope(reg, traces);
 
-    let alg = PhiAlgebra::default().with_em(cfg.em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(cfg.em_c2_q, 0);
     let mut max_div_error = 0i64;
     let mut light_cone_leaks = 0usize;
     let mut max_hb = 0i64;
@@ -737,297 +714,5 @@ pub fn run_maxwell_wave(cfg: &MaxwellWaveConfig) -> MaxwellWaveReport {
         c_em,
         c_em_r2,
         max_wave_r,
-    }
-}
-
-/// Experiment 06D: Coupled `S³ + AXIS_EM` covariant gauge invariance, live Noether radiation
-/// (`S³ → AXIS_EM`), and Aharonov–Bohm `0 / π / 2π` quantum phase interference purely from
-/// relational hold phases.
-pub fn run_coupled_u1(seed: u32) -> CoupledU1Report {
-    // --- Part 1: Exact local U(1) gauge invariance in static-background matter transport (`em_c2=0`)
-    //     PLUS exact 4D covariant `(φ, A)` gauge invariance of `(E, B)` under arbitrary `χ(u, t)` ---
-    let mut space = PhiSpace::new(GraphConfig::closed_s3(), seed);
-    space.grow_to(3_000, 400);
-    let n = space.len();
-    let mut rng = Rng::new(seed ^ 0xA5A5_1234);
-
-    // Seed nontrivial S³ states and unified `(φ, A_e)` states everywhere in the bulk.
-    for u in 0..n {
-        if !space.is_trace(u) {
-            continue;
-        }
-        let q1 = (rng.next_u32() % 40_000) as i64 - 20_000;
-        let q2 = (rng.next_u32() % 40_000) as i64 - 20_000;
-        let q3 = (rng.next_u32() % 20_000) as i64 - 10_000;
-        let q = project_s3([50_000, q1, q2, q3], [Q_R, 0, 0, 0]);
-        space.fabric.marks[u].state.q = q;
-        space.fabric.marks[u].prev.q = q;
-    }
-    for h in &mut space.fabric.holds {
-        if h.active && h.kind == HoldKind::Link && h.members.len() == 2 {
-            let a = (rng.next_u32() % 30_000) as i64 - 15_000;
-            let e = (rng.next_u32() % 2_000) as i64 - 1_000;
-            h.val = a;
-            h.prev_val = a - e;
-        }
-    }
-
-    let reg = space.fabric.add_regime(
-        RegimeSpec {
-            tag: 63,
-            active_axes: vec![AXIS_E2, AXIS_EM],
-            ..Default::default()
-        },
-        PhiState::rest(),
-    );
-    let traces: Vec<MarkId> = (0..n).filter(|&u| space.is_trace(u)).collect();
-    space.fabric.bind_scope(reg, traces.clone());
-
-    // Clone and apply a completely random local U(1) gauge transform `α_u ∈ [-π, π]` at EVERY vertex.
-    // Note: in covariant Lorenz gauge (`□ A = J`), arbitrary non-harmonic `α_u` (`Δ₀ α ≠ 0`) is
-    // outside the Lorenz slice; here we check exact local matter + current gauge covariance at
-    // `em_c2_q = 0` (`A` driven purely by Noether `J_N`, where arbitrary static `α_u` is an exact
-    // symmetry), while full 4D `(φ, A)` Lorenz-gauge invariance of `(E, B)` is checked in
-    // `exp_unified_em`.
-    let mut fab_orig = space.fabric.clone();
-    let mut fab_gauge = space.fabric.clone();
-    let alphas: Vec<i64> = (0..n)
-        .map(|_| (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI)
-        .collect();
-    for u in 0..n {
-        if space.is_trace(u) {
-            fab_gauge.marks[u].state.q = u1_transport(fab_gauge.marks[u].state.q, alphas[u]);
-            fab_gauge.marks[u].prev.q = u1_transport(fab_gauge.marks[u].prev.q, alphas[u]);
-        }
-    }
-    for h in &mut fab_gauge.holds {
-        if h.active && h.kind == HoldKind::Link && h.members.len() == 2 {
-            let (u, v) = (h.members[0], h.members[1]);
-            let shift = alphas[v] - alphas[u];
-            h.val += shift;
-            h.prev_val += shift;
-        }
-    }
-
-    let alg_coupled = PhiAlgebra::from_config(FieldConfig {
-        stiffness_q: 1024,
-        skyrme_q: 0,
-        keep_bulk_q: 4096,
-        ..FieldConfig::default()
-    })
-    .with_em(0, 0, 512);
-
-    GpuBatch::new().step_n(&mut fab_orig, reg, &alg_coupled, 25);
-    GpuBatch::new().step_n(&mut fab_gauge, reg, &alg_coupled, 25);
-
-    let (he_o, hb_o) = em_energy_fabric(&fab_orig, 128);
-    let (he_g, hb_g) = em_energy_fabric(&fab_gauge, 128);
-    let em_o = (he_o + hb_o).max(1) as f64;
-    let gauge_em_rel_diff = ((he_g + hb_g) - (he_o + hb_o)).abs() as f64 / em_o;
-
-    let mut max_m_diff = 0.0f64;
-    let mut sum_m_sq = 0.0f64;
-    let mut cnt_m = 0usize;
-    for u in 0..n {
-        if !space.is_trace(u) {
-            continue;
-        }
-        let qo = fab_orig.marks[u].state.q;
-        let qg = fab_gauge.marks[u].state.q;
-        let d0 = (qo[0] - qg[0]).abs() as f64 / Q_R as f64;
-        let d3 = (qo[3] - qg[3]).abs() as f64 / Q_R as f64;
-        let ro = ((qo[1] as f64).hypot(qo[2] as f64)) / Q_R as f64;
-        let rg = ((qg[1] as f64).hypot(qg[2] as f64)) / Q_R as f64;
-        let dr = (ro - rg).abs();
-        let d = d0.max(d3).max(dr);
-        max_m_diff = max_m_diff.max(d);
-        sum_m_sq += d0 * d0 + d3 * d3 + dr * dr;
-        cnt_m += 3;
-    }
-    let rms_m_diff = (sum_m_sq / cnt_m.max(1) as f64).sqrt();
-
-    // --- Part 2: Live S³ -> AXIS_EM Noether current radiation from rest ---
-    let mut rad_space = PhiSpace::new(GraphConfig::closed_s3(), seed);
-    rad_space.grow_to(3_000, 400);
-    let rn = rad_space.len();
-    let rad_adj = rad_space.build_adj();
-    // Place an initial charged phase gradient (`q1` at pole `0`, `q2` on neighbors -> nonzero `u1 v2 - u2 v1`!).
-    let q_c = project_s3([45_000, 47_000, 0, 0], [Q_R, 0, 0, 0]);
-    rad_space.fabric.marks[0].state.q = q_c;
-    rad_space.fabric.marks[0].prev.q = q_c;
-    for &nb in &rad_adj[0] {
-        let q_n = project_s3([45_000, 0, 47_000, 0], [Q_R, 0, 0, 0]);
-        rad_space.fabric.marks[nb].state.q = q_n;
-        rad_space.fabric.marks[nb].prev.q = q_n;
-    }
-    let rad_reg = rad_space.fabric.add_regime(
-        RegimeSpec {
-            tag: 64,
-            active_axes: vec![AXIS_E2, AXIS_EM],
-            ..Default::default()
-        },
-        PhiState::rest(),
-    );
-    let rtraces: Vec<MarkId> = (0..rn).filter(|&u| rad_space.is_trace(u)).collect();
-    rad_space.fabric.bind_scope(rad_reg, rtraces);
-
-    let mut ctrl_fab = rad_space.fabric.clone();
-    let alg_rad = PhiAlgebra::from_config(FieldConfig {
-        stiffness_q: 1536,
-        skyrme_q: 0,
-        keep_bulk_q: 4096,
-        ..FieldConfig::default()
-    })
-    .with_em(192, 0, 2048);
-    let alg_ctrl = alg_rad.with_em(192, 0, 0);
-
-    GpuBatch::new().step_n(&mut rad_space.fabric, rad_reg, &alg_rad, 25);
-    GpuBatch::new().step_n(&mut ctrl_fab, rad_reg, &alg_ctrl, 25);
-    let (radiated_he, radiated_hb) = em_energy_fabric(&rad_space.fabric, alg_rad.em_c2_q);
-    let (control_he, control_hb) = em_energy_fabric(&ctrl_fab, alg_ctrl.em_c2_q);
-
-    // --- Part 3: Aharonov–Bohm 2-path interference (Φ = 0, π, 2π) on two disjoint 6-hop arms ---
-    // Carve two strictly separated equal-length 6-hop paths (`arm_a`, `arm_b`, forming an isolated
-    // 12-trace ring `C₁₂` inside the emergent 3k `S³` fabric, with remaining nodes pinned/out of scope).
-    // Zero electric field (`E = 0`) everywhere; pure static gauge holonomy `Φ` placed along `arm_a`.
-    let ab_base = PhiSpace::new(GraphConfig::closed_s3(), seed);
-    let mut ab_space = ab_base;
-    ab_space.grow_to(3_000, 400);
-    let ab_n = ab_space.len();
-    let ab_adj = ab_space.build_adj();
-    let src_ab: MarkId = 0;
-
-    let find_path = |forbidden: &[bool], target: Option<MarkId>, exact_len: usize| -> Option<Vec<MarkId>> {
-        let mut parent = vec![usize::MAX; ab_n];
-        let mut dist = vec![usize::MAX; ab_n];
-        let mut q = std::collections::VecDeque::new();
-        dist[src_ab] = 0;
-        q.push_back(src_ab);
-        let mut found = None;
-        while let Some(u) = q.pop_front() {
-            if dist[u] == exact_len {
-                if target.is_none() || target == Some(u) {
-                    found = Some(u);
-                    break;
-                }
-                continue;
-            }
-            for &v in &ab_adj[u] {
-                if dist[v] != usize::MAX {
-                    continue;
-                }
-                let is_target = target == Some(v);
-                if forbidden[v] && !is_target {
-                    continue;
-                }
-                dist[v] = dist[u] + 1;
-                parent[v] = u;
-                q.push_back(v);
-            }
-        }
-        let dst = found?;
-        let mut path = Vec::with_capacity(exact_len + 1);
-        let mut cur = dst;
-        while cur != usize::MAX {
-            path.push(cur);
-            cur = parent[cur];
-        }
-        path.reverse();
-        (path.len() == exact_len + 1).then_some(path)
-    };
-
-    // Pick a `det` at BFS distance 6 that admits two strictly separated 6-hop paths on this S³.
-    let dist_from_src = bfs_dist(&ab_adj, src_ab);
-    let mut best_pair: Option<(Vec<MarkId>, Vec<MarkId>)> = None;
-    let empty_forb = vec![false; ab_n];
-    for (cand_det, &d) in dist_from_src.iter().enumerate().take(ab_n) {
-        if d != 6 || !ab_space.is_trace(cand_det) {
-            continue;
-        }
-        let Some(arm_a) = find_path(&empty_forb, Some(cand_det), 6) else {
-            continue;
-        };
-        let mut forb = vec![false; ab_n];
-        for &u in &arm_a[1..arm_a.len() - 1] {
-            forb[u] = true;
-            for &nb in &ab_adj[u] {
-                if nb != src_ab && nb != cand_det {
-                    forb[nb] = true;
-                }
-            }
-        }
-        if let Some(arm_b) = find_path(&forb, Some(cand_det), 6) {
-            best_pair = Some((arm_a, arm_b));
-            break;
-        }
-    }
-    let (arm_a, arm_b) = best_pair.expect("closed S³ must admit two disjoint 6-hop AB paths");
-    let det_ab = *arm_a.last().unwrap();
-    let mut on_arms = vec![false; ab_n];
-    for &u in arm_a.iter().chain(arm_b.iter()) {
-        on_arms[u] = true;
-    }
-
-    let run_ab = |flux: i64| -> i64 {
-        let mut fab = ab_space.fabric.clone();
-        for u in 0..ab_n {
-            if ab_space.is_trace(u) {
-                let st = PhiState::with_q([Q_R, 0, 0, 0], !on_arms[u]);
-                fab.marks[u].state = st;
-                fab.marks[u].prev = st;
-            }
-        }
-        // Distribute total loop holonomy `flux` along the real `S³` edges of `arm_a` (`E = 0`).
-        let segs = (arm_a.len() - 1) as i64;
-        let per_edge = flux / segs;
-        let rem = flux - per_edge * segs;
-        for (idx, w) in arm_a.windows(2).enumerate() {
-            let a = per_edge + if idx == 0 { rem } else { 0 };
-            assert!(fab.set_pair_hold_state(w[0], w[1], a, a));
-        }
-        kick_velocity(&mut fab, src_ab, 18_000);
-        let reg_ab = fab.add_regime(
-            RegimeSpec {
-                tag: 65,
-                active_axes: vec![AXIS_E2, AXIS_EM],
-                ..Default::default()
-            },
-            PhiState::rest(),
-        );
-        let arm_ids: Vec<MarkId> = (0..ab_n).filter(|&u| on_arms[u]).collect();
-        fab.bind_scope(reg_ab, arm_ids);
-        let alg_ab = PhiAlgebra::from_config(FieldConfig {
-            stiffness_q: 1536,
-            skyrme_q: 0,
-            keep_bulk_q: 4096,
-            ..FieldConfig::default()
-        })
-        .with_em(0, 0, 0);
-
-        let mut det_intensity = 0i64;
-        for _ in 0..40 {
-            fab.step_regime(reg_ab, &alg_ab);
-            let qd = fab.marks[det_ab].state.q;
-            let amp2 = ((qd[1] as i64) * (qd[1] as i64) + (qd[2] as i64) * (qd[2] as i64)) >> 12;
-            det_intensity += amp2;
-        }
-        det_intensity
-    };
-
-    let ab_i_zero = run_ab(0);
-    let ab_i_pi = run_ab(U1_PI);
-    let ab_i_two_pi = run_ab(U1_TWO_PI);
-
-    CoupledU1Report {
-        gauge_em_rel_diff,
-        gauge_matter_rms_diff: rms_m_diff,
-        gauge_matter_max_diff: max_m_diff,
-        radiated_he,
-        radiated_hb,
-        control_he,
-        control_hb,
-        ab_i_zero,
-        ab_i_pi,
-        ab_i_two_pi,
     }
 }

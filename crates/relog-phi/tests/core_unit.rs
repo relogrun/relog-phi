@@ -2,10 +2,8 @@ use relog_dc::{MarkKind, RegimeSpec, check_algebra_axioms};
 use relog_phi::core::algebra::{
     AXIS_BELL, AXIS_CHARGE_B, AXIS_CHARGE_L, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM,
     AXIS_ISOSPIN, AXIS_QUANTUM, AXIS_V4, AXIS_WEAK, FieldConfig, PhiAlgebra, PhiState, Q_R,
-    Q_SCALE, TopoConfig, U1_PI, U1_TWO_PI, coulomb_energy_fabric, em_div_energy_fabric,
-    em_energy_fabric, energy_components_fabric, kick_velocity, layer_energy_components_fabric,
+    Q_SCALE, TopoConfig, U1_TWO_PI, coulomb_energy_fabric, energy_components_fabric, kick_velocity,
     potential_energy_fabric, project_s3, s3_equator_spinor, s3_spin_vec, trace_energy_e2,
-    u1_transport,
 };
 use relog_phi::core::rng::Rng;
 use relog_phi::core::space::{GraphConfig, PhiSpace};
@@ -434,7 +432,6 @@ fn phi_algebra_satisfies_relog_dc_axioms() {
         merge_ke_th: 0,
         em_c2_q: 256,
         em_damp_q: 64,
-        em_g_q: 512,
         pion_m_q: 16,
         v4_q: 200,
         e_stiffness_q: 1024,
@@ -442,7 +439,6 @@ fn phi_algebra_satisfies_relog_dc_axioms() {
         e_keep_bulk_q: 4096,
         e_pion_m_q: 8,
         e_v4_q: 120,
-        em_ge_q: 256,
         coul_damp_q: 512,
         coul_m2_q: 16,
         coul_g_q: 64,
@@ -780,7 +776,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         keep_bulk_q: 4096,
         ..FieldConfig::default()
     })
-    .with_em(128, 64, 256);
+    .with_em(128, 64);
 
     for _ in 0..30 {
         cpu2.fabric.step_regime(reg2, &alg2);
@@ -863,8 +859,8 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
         pion_m_q: 6,
         v4_q: 120,
     })
-    .with_em(128, 64, 512)
-    .with_electron(32, 1600, 4050, 4, 80, 256);
+    .with_em(128, 64)
+    .with_electron(32, 1600, 4050, 4, 80);
 
     for _ in 0..30 {
         cpu3.fabric.step_regime(reg3, &alg3);
@@ -939,7 +935,7 @@ fn gpu_backend_matches_cpu_step_regime_bit_for_bit() {
     cpu4.fabric
         .bind_scope(reg4, (0..n).filter(|&u| cpu4.is_trace(u)).collect());
     let mut gpu4 = cpu4.clone();
-    let alg4 = alg3.with_em(256, 64, 0).with_em_charge(512, 8, 64, 512);
+    let alg4 = alg3.with_em(256, 64).with_em_charge(512, 8, 64, 512);
     for _ in 0..30 {
         cpu4.fabric.step_regime(reg4, &alg4);
     }
@@ -1238,177 +1234,6 @@ fn closed_s3_unfolding_via_step_regime_is_manifold_and_isotropic() {
 }
 
 #[test]
-fn dual_s3_u1_gauge_invariance_and_energy_conservation() {
-    let mut s = PhiSpace::new_closed_s3(42);
-    s.unfold_to(1_200, 100);
-    let n = s.len();
-    let mut rng = Rng::new(0x5EED_0801);
-
-    // Smooth charged wave packets on S³_p and S³_e coupled through U(1) so Störmer–Verlet
-    // stays in the clean small-step regime (`|v| << Q_R`) while exchanging real energy with U(1).
-    let adj = s.build_adj();
-    let d0 = relog_phi::experiments::exp_01_metric::bfs_dist(&adj, 0);
-    for u in 0..n {
-        if !s.is_trace(u) {
-            continue;
-        }
-        let du = d0[u];
-        let (qp, qe) = if du <= 4 {
-            let amp = (5 - du) as i64 * 3_500;
-            let qp = project_s3([Q_R as i64, amp, (du as i64) * 1_500, 0], [Q_R, 0, 0, 0]);
-            let qe = project_s3([Q_R as i64, (du as i64) * 1_500, amp, 0], [Q_R, 0, 0, 0]);
-            (qp, qe)
-        } else {
-            ([Q_R, 0, 0, 0], [Q_R, 0, 0, 0])
-        };
-        s.fabric.marks[u].state = PhiState::with_pair(qp, qe, false);
-        s.fabric.marks[u].prev = s.fabric.marks[u].state;
-    }
-    for h in &mut s.fabric.holds {
-        if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 2 {
-            let (u, v) = (h.members[0], h.members[1]);
-            if d0[u] <= 4 || d0[v] <= 4 {
-                let a = (rng.next_u32() % 12_000) as i64 - 6_000;
-                let e = (rng.next_u32() % 800) as i64 - 400;
-                h.val = a;
-                h.prev_val = a - e;
-            }
-        }
-    }
-
-    let reg = s.fabric.add_regime(
-        RegimeSpec {
-            tag: 80,
-            active_axes: vec![AXIS_E2, AXIS_ELECTRON, AXIS_E4, AXIS_EM],
-            ..Default::default()
-        },
-        PhiState::rest(),
-    );
-    let traces: Vec<usize> = (0..n).filter(|&u| s.is_trace(u)).collect();
-    s.fabric.bind_scope(reg, traces);
-
-    // Exact Hamiltonian coupling ratio: `em_g_q / k_p == em_ge_q / k_e` (`1024 / 1024 == 512 / 512`),
-    // including full Skyrme `E₄` + 3-ary variational `tri_hold_current` (`-∂E₄/∂A`) + Lorenz `H_div`.
-    let alg = PhiAlgebra::from_config(FieldConfig {
-        stiffness_q: 1024,
-        skyrme_q: 1400,
-        keep_bulk_q: Q_SCALE,
-        ..FieldConfig::default()
-    })
-    .with_em(96, 0, 1024)
-    .with_electron(512, 1200, Q_SCALE, 0, 0, 512);
-
-    // Global `U(1)` rotation invariance (`q -> R_{+α} q`, `qe -> R_{-α} qe`) + local gauge
-    // invariance at `em_c2_q = 0` (`A` driven purely by Noether current).
-    let mut fab_orig = s.fabric.clone();
-    let mut fab_gauge = s.fabric.clone();
-    let mut fab_local_orig = s.fabric.clone();
-    let mut fab_local_gauge = s.fabric.clone();
-    let alpha_glob = (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI;
-    let alphas: Vec<i64> = (0..n)
-        .map(|_| (rng.next_u32() as i64 % U1_TWO_PI) - U1_PI)
-        .collect();
-    for u in 0..n {
-        if s.is_trace(u) {
-            fab_gauge.marks[u].state.q = u1_transport(fab_gauge.marks[u].state.q, alpha_glob);
-            fab_gauge.marks[u].prev.q = u1_transport(fab_gauge.marks[u].prev.q, alpha_glob);
-            fab_gauge.marks[u].state.qe = u1_transport(fab_gauge.marks[u].state.qe, -alpha_glob);
-            fab_gauge.marks[u].prev.qe = u1_transport(fab_gauge.marks[u].prev.qe, -alpha_glob);
-
-            fab_local_gauge.marks[u].state.q =
-                u1_transport(fab_local_gauge.marks[u].state.q, alphas[u]);
-            fab_local_gauge.marks[u].prev.q =
-                u1_transport(fab_local_gauge.marks[u].prev.q, alphas[u]);
-            fab_local_gauge.marks[u].state.qe =
-                u1_transport(fab_local_gauge.marks[u].state.qe, -alphas[u]);
-            fab_local_gauge.marks[u].prev.qe =
-                u1_transport(fab_local_gauge.marks[u].prev.qe, -alphas[u]);
-        }
-    }
-    for h in &mut fab_local_gauge.holds {
-        if h.active && h.kind == relog_dc::HoldKind::Link && h.members.len() == 2 {
-            let shift = alphas[h.members[1]] - alphas[h.members[0]];
-            h.val += shift;
-            h.prev_val += shift;
-        }
-    }
-    let alg_local = alg.with_em(0, 0, 1024);
-
-    // Warm up 2 ticks so shadow Hamiltonian `B(t)·B(t-1)`, `div(t)·div(t-1)`, and `dq(t)·dq(t-1)` settle.
-    for _ in 0..2 {
-        fab_orig.step_regime(reg, &alg);
-        fab_gauge.step_regime(reg, &alg);
-        fab_local_orig.step_regime(reg, &alg_local);
-        fab_local_gauge.step_regime(reg, &alg_local);
-    }
-    let total_h = |fab: &relog_dc::Fabric<PhiState>| -> (f64, f64, f64) {
-        let (kp, e2p, e4p) =
-            layer_energy_components_fabric(fab, alg.stiffness_q, alg.skyrme_q, false, true);
-        let (ke, e2e, e4e) =
-            layer_energy_components_fabric(fab, alg.e_stiffness_q, alg.e_skyrme_q, true, true);
-        let (he, hb) = em_energy_fabric(fab, alg.em_c2_q);
-        let hdiv = em_div_energy_fabric(fab, alg.em_c2_q);
-        // Exact analytical ratio from `d(E2+E4)/dA + w_em * d(H_EM)/dA = 0`:
-        // `w_em = (k_p / em_g_q) / 8`.
-        let w_em = (alg.stiffness_q as f64 / alg.em_g_q as f64) / 8.0;
-        (
-            (kp + e2p + e4p) as f64,
-            (ke + e2e + e4e) as f64,
-            w_em * (he + hb + hdiv) as f64,
-        )
-    };
-    let (hp0, he0, hem0) = total_h(&fab_orig);
-    let h0 = hp0 + he0 + hem0;
-    let mut max_drift = 0.0f64;
-    let mut max_em_delta = 0.0f64;
-    for _ in 0..30 {
-        fab_orig.step_regime(reg, &alg);
-        fab_gauge.step_regime(reg, &alg);
-        fab_local_orig.step_regime(reg, &alg_local);
-        fab_local_gauge.step_regime(reg, &alg_local);
-        let (hpt, het, hemt) = total_h(&fab_orig);
-        let ht = hpt + het + hemt;
-        let drift = (ht - h0).abs() / h0.abs().max(1.0);
-        if drift > max_drift {
-            max_drift = drift;
-        }
-        let em_d = (hemt - hem0).abs() / h0.abs().max(1.0);
-        if em_d > max_em_delta {
-            max_em_delta = em_d;
-        }
-    }
-
-    let (he_o, hb_o) = em_energy_fabric(&fab_local_orig, alg.em_c2_q);
-    let (he_g, hb_g) = em_energy_fabric(&fab_local_gauge, alg.em_c2_q);
-    let em_diff = ((he_g + hb_g) - (he_o + hb_o)).abs() as f64 / (he_o + hb_o).max(1) as f64;
-    let mut max_qe_diff = 0.0f64;
-    for u in 0..n {
-        if !s.is_trace(u) {
-            continue;
-        }
-        let qo = fab_local_orig.marks[u].state.qe;
-        let qg = fab_local_gauge.marks[u].state.qe;
-        let d0 = (qo[0] - qg[0]).abs() as f64 / Q_R as f64;
-        let d3 = (qo[3] - qg[3]).abs() as f64 / Q_R as f64;
-        let ro = (qo[1] as f64).hypot(qo[2] as f64) / Q_R as f64;
-        let rg = (qg[1] as f64).hypot(qg[2] as f64) / Q_R as f64;
-        max_qe_diff = max_qe_diff.max(d0).max(d3).max((ro - rg).abs());
-    }
-    println!(
-        "[dual S3 x S3 + U(1)] gauge_em_diff={em_diff:.6} max_qe_diff={max_qe_diff:.6} H_tot_drift={:.4}% em_exchange={:.2}%",
-        max_drift * 100.0,
-        max_em_delta * 100.0
-    );
-    assert!(em_diff < 1e-3, "dual U(1) EM energy not gauge invariant: {em_diff}");
-    assert!(max_qe_diff < 1e-3, "electron fiber not gauge invariant: {max_qe_diff}");
-    assert!(
-        max_drift < 0.02,
-        "coupled S³_p + S³_e + U(1) Hamiltonian drifted too much: {:.3}%",
-        max_drift * 100.0
-    );
-}
-
-#[test]
 fn coulomb_4ary_potential_falloff_and_variational_force() {
     use relog_dc::DistinctionAlgebra;
     use relog_phi::experiments::exp_01_metric::bfs_dist;
@@ -1494,8 +1319,8 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
             keep_bulk_q: Q_SCALE,
             ..FieldConfig::default()
         })
-        .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_em(256, 64, 0)
+        .with_electron(0, 0, Q_SCALE, 0, 0)
+        .with_em(256, 64)
         .with_em_charge(512, 4, 256, 0);
         for _ in 0..80 {
             s.fabric.step_regime(reg, &alg_phi_only);
@@ -1546,8 +1371,8 @@ fn coulomb_4ary_potential_falloff_and_variational_force() {
         keep_bulk_q: Q_SCALE,
         ..FieldConfig::default()
     })
-    .with_electron(64, 0, Q_SCALE, 0, 0, 0)
-    .with_em(256, 64, 0)
+    .with_electron(64, 0, Q_SCALE, 0, 0)
+    .with_em(256, 64)
     .with_em_charge(512, 4, 256, 1024);
 
     let axes_var = [AXIS_E2, AXIS_ELECTRON, AXIS_EM];
@@ -1670,7 +1495,8 @@ fn bell_11d_two_regime_cpu_vs_gpu_bit_exact() {
         pion_m_q: 8,
         v4_q: 0,
     })
-    .with_em(192, 0, 256);
+    .with_em(192, 0)
+    .with_em_charge(0, 0, 512, 0);
 
     let mut batch = relog_phi::core::gpu::GpuBatch::new();
     for t in 1..=20 {
@@ -1818,8 +1644,8 @@ fn photoeffect_10c_two_regime_cpu_vs_gpu_bit_exact() {
         pion_m_q: 2,
         v4_q: 0,
     })
-    .with_electron(128, 1200, 4096, 8, 0, 0)
-    .with_em(192, 16, 0)
+    .with_electron(128, 1200, 4096, 8, 0)
+    .with_em(192, 16)
     .with_em_charge(16, 4, 128, 256)
     .with_isospin(256, 3600, 64, 0, 0)
     .with_quantum(12, 4_000, 100, 10)
@@ -1920,7 +1746,7 @@ fn audit2_kernel_and_gpu_edge_case_regressions() {
     }
 
     // 3. `diff1_on_hold` continuity at `hold_val == 0` vs `hold_val != 0` without `AXIS_E2`.
-    let alg_el = PhiAlgebra::default().with_em(128, 0, 0);
+    let alg_el = PhiAlgebra::default().with_em(128, 0);
     let sa = PhiState::with_pair([Q_R, 0, 0, 0], [Q_R, 0, 0, 0], false);
     let sb = PhiState::with_pair([0, Q_R, 0, 0], [0, Q_R, 0, 0], false);
     let axes_el_u1 = [AXIS_EM, AXIS_ELECTRON];
@@ -2003,7 +1829,6 @@ fn audit2_kernel_and_gpu_edge_case_regressions() {
 fn model_params_presets_roundtrip_and_experiment_parity() {
     use relog_dc::check_algebra_axioms;
     use relog_phi::core::model::{ModelParams, ModelPreset};
-    use relog_phi::experiments::exp_08_chemistry::ChemistryParams;
     use relog_phi::experiments::exp_09_coulomb_matter::CoulombMatterParams;
     use relog_phi::experiments::exp_10_isospin_weak::IsospinWeakParams;
 
@@ -2044,10 +1869,6 @@ fn model_params_presets_roundtrip_and_experiment_parity() {
 
     // Exact bit-for-bit parity with experiment default parameter structs.
     assert_eq!(
-        ModelPreset::ChemistryU1.params().to_algebra(),
-        ChemistryParams::default().to_algebra()
-    );
-    assert_eq!(
         ModelPreset::Chemistry4Pot.params().to_algebra(),
         CoulombMatterParams::default().to_algebra()
     );
@@ -2056,7 +1877,7 @@ fn model_params_presets_roundtrip_and_experiment_parity() {
         IsospinWeakParams::default().to_algebra()
     );
 
-    // Regression checks for `ModelParams::active_axes()` and EM mode mutual exclusion.
+    // Regression checks for `ModelParams::active_axes()` and `validate()`.
     let mut elec_only = ModelPreset::Chemistry4Pot.params();
     elec_only.baryon.enabled = false;
     elec_only.em.enabled = false;
@@ -2064,10 +1885,10 @@ fn model_params_presets_roundtrip_and_experiment_parity() {
     let e_axes = elec_only.active_axes();
     assert!(e_axes.contains(&AXIS_ELECTRON) && e_axes.contains(&AXIS_E4) && e_axes.contains(&AXIS_DAMP) && e_axes.contains(&AXIS_V4));
 
-    let mut hybrid_bad = ModelPreset::Chemistry4Pot.params();
-    hybrid_bad.em.em_g_q = 4;
+    let mut bad_q = ModelPreset::QuantumPhoton.params();
+    bad_q.quantum.bell_enabled = true;
     assert!(
-        hybrid_bad.validate().is_err(),
-        "mixing em_g_q with coul_g_q/coul_f_q must fail validation"
+        bad_q.validate().is_err(),
+        "combining quantum_enabled and bell_enabled must fail validation"
     );
 }

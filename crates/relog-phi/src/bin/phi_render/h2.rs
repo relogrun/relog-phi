@@ -374,8 +374,8 @@ fn simulate_channel(
         keep_bulk_q: Q_SCALE,
         ..FieldConfig::default()
     })
-    .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-    .with_em(params.em_c2_q, params.em_damp_q, 0)
+    .with_electron(0, 0, Q_SCALE, 0, 0)
+    .with_em(params.em_c2_q, params.em_damp_q)
     .with_em_charge(
         params.coul_damp_q,
         params.coul_m2_q,

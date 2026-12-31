@@ -25,8 +25,7 @@ use crate::core::algebra::{
 use crate::core::gpu::GpuBatch;
 use crate::core::space::{GraphConfig, PhiSpace};
 use crate::experiments::exp_04_solitons::closed_s3_tangent_coords;
-use crate::experiments::exp_08_chemistry::inspect_valence_fold;
-use crate::experiments::exp_09_coulomb_matter::CoulombMatterParams;
+use crate::experiments::exp_09_coulomb_matter::{CoulombMatterParams, inspect_valence_fold};
 
 /// Shared integer parameters for `AXIS_ISOSPIN + AXIS_WEAK + AXIS_EM`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -415,8 +414,8 @@ fn run_isospin_sim(
             keep_bulk_q: Q_SCALE,
             ..FieldConfig::default()
         })
-        .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_em(params.matter.em_c2_q, params.matter.em_damp_q, 0)
+        .with_electron(0, 0, Q_SCALE, 0, 0)
+        .with_em(params.matter.em_c2_q, params.matter.em_damp_q)
         .with_em_charge(
             params.matter.coul_damp_q,
             params.matter.coul_m2_q,

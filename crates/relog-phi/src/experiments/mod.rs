@@ -12,7 +12,6 @@ pub mod exp_04_solitons;
 pub mod exp_05_spin_pairs;
 pub mod exp_06_electromagnetism;
 pub mod exp_07_nuclei;
-pub mod exp_08_chemistry;
 pub mod exp_09_coulomb_matter;
 pub mod exp_10_isospin_weak;
 pub mod exp_11_single_photon;
@@ -35,9 +34,6 @@ pub enum ExperimentConfig {
     Nucleus(exp_07_nuclei::NucleusConfig),
     GrowingNucleation(exp_07_nuclei::GrowingNucleationConfig),
     MultiVortex(exp_07_nuclei::MultiVortexConfig),
-    HydrogenCapture(exp_08_chemistry::HydrogenCaptureConfig),
-    ShellPauli(exp_08_chemistry::ShellPauliConfig),
-    Molecules(exp_08_chemistry::MoleculeConfig),
     IsotropicCoulomb(exp_09_coulomb_matter::IsotropicCoulombConfig),
     CoulombH2(exp_09_coulomb_matter::CoulombH2Config),
     CoulombShells(exp_09_coulomb_matter::CoulombShellsConfig),
@@ -65,9 +61,6 @@ impl ExperimentConfig {
             ExperimentConfig::Nucleus(cfg) => cfg.validate(),
             ExperimentConfig::GrowingNucleation(cfg) => cfg.validate(),
             ExperimentConfig::MultiVortex(cfg) => cfg.validate(),
-            ExperimentConfig::HydrogenCapture(cfg) => cfg.validate(),
-            ExperimentConfig::ShellPauli(cfg) => cfg.validate(),
-            ExperimentConfig::Molecules(cfg) => cfg.validate(),
             ExperimentConfig::IsotropicCoulomb(cfg) => cfg.validate(),
             ExperimentConfig::CoulombH2(cfg) => cfg.validate(),
             ExperimentConfig::CoulombShells(cfg) => cfg.validate(),

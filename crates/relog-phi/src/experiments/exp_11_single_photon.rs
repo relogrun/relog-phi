@@ -346,7 +346,7 @@ fn measure_wave_flux_totals(
         kick_coil(&mut s.fabric, coil, kick);
     }
     let div0 = vertex_div_e(&s.fabric);
-    let alg = PhiAlgebra::default().with_em(em_c2_q, 0, 0);
+    let alg = PhiAlgebra::default().with_em(em_c2_q, 0);
     let mut totals = vec![0i64; det_nodes.len()];
     let mut max_div_err = 0i64;
     let mut gpu = GpuBatch::new();
@@ -486,7 +486,7 @@ pub fn run_beam_splitter_g2(cfg: &BeamSplitterG2Config) -> BeamSplitterG2Report 
         kick_coil(&mut sim.fabric, &src_coil, cfg.kick_e);
         gpu.invalidate_state();
         let alg = PhiAlgebra::default()
-            .with_em(cfg.em_c2_q, 0, 0)
+            .with_em(cfg.em_c2_q, 0)
             .with_quantum(flux_shift, th, 0, 0);
 
         let mut ca = 0usize;
@@ -657,7 +657,7 @@ pub fn run_single_click_interference(
 
     let th = (((wm0 + ws0) / 3).max(10)) as i64;
     let alg = PhiAlgebra::default()
-        .with_em(cfg.em_c2_q, 0, 0)
+        .with_em(cfg.em_c2_q, 0)
         .with_quantum(flux_shift, th, 0, 0);
 
     let mut sim = base.clone();
@@ -836,7 +836,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
     mp.weak_g_q = 0;
     mp.matter.nuclear.keep_bulk_q = 3650;
     mp.matter.e_keep_bulk_q = 3650;
-    let rel_alg = mp.to_algebra().with_em(cfg.em_c2_q, em_damp_q, 0);
+    let rel_alg = mp.to_algebra().with_em(cfg.em_c2_q, em_damp_q);
     let reg_rel = base.fabric.add_regime(
         RegimeSpec {
             tag: 103,
@@ -906,7 +906,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
         PhiState::rest(),
     );
     ref_s.fabric.bind_scope(ref_reg, traces.clone());
-    let ref_alg = PhiAlgebra::default().with_em(cfg.em_c2_q, em_damp_q, 0);
+    let ref_alg = PhiAlgebra::default().with_em(cfg.em_c2_q, em_damp_q);
     let mut ref_totals = vec![0i64; atom_e_traces.len()];
     let div0 = vertex_div_e(&ref_s.fabric);
     let mut ref_gpu = GpuBatch::new();
@@ -982,7 +982,7 @@ pub fn run_atom_photoelectric(cfg: &AtomPhotoelectricConfig) -> AtomPhotoelectri
         alg.keep_bulk_q = Q_SCALE;
         alg.e_keep_bulk_q = Q_SCALE;
         alg = alg
-            .with_em(cfg.em_c2_q, em_damp_q, 0)
+            .with_em(cfg.em_c2_q, em_damp_q)
             .with_quantum(flux_shift, debt_th * 8, cfg.work_fn, cfg.kick_scale)
             .with_quantum_windows(85, 125);
 

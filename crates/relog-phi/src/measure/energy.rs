@@ -6,7 +6,7 @@ use relog_dc::{Fabric, HoldKind, MarkId};
 
 use crate::core::math::{
     Q_R, Q_SCALE, det4_i128, div_round_i64, div_round_i128, div_round_q16, isqrt_u128,
-    project_s3, project_tangent, u1_transport,
+    project_s3, project_tangent,
 };
 use crate::core::state::{PhiAlgebra, PhiState};
 
@@ -354,64 +354,18 @@ pub fn potential_energy_fabric(fabric: &Fabric<PhiState>, pion_m_q: i32, v4_q: i
     (e_pi, e_v4)
 }
 
-/// Set an exact pure `U(1)` internal phase rotation rate `omega_q` (Q16 rad/tick) on trace `u`
-/// for either the baryon layer (`is_electron = false`) or electron layer (`is_electron = true`),
-/// purely via retention (`prev = R_{-omega_q}(cur)`).
-#[inline]
-pub fn set_u1_isorotation(fabric: &mut Fabric<PhiState>, u: MarkId, omega_q: i64, is_electron: bool) {
-    if u >= fabric.marks.len() || !fabric.marks[u].active || fabric.marks[u].state.pinned {
-        return;
-    }
-    if is_electron {
-        let cur = fabric.marks[u].state.qe;
-        fabric.marks[u].prev.qe = u1_transport(cur, -omega_q);
-    } else {
-        let cur = fabric.marks[u].state.q;
-        fabric.marks[u].prev.q = u1_transport(cur, -omega_q);
-    }
-}
-
-/// Exact integer local `U(1)` Noether charge density `ρ_N(u) = deg(u) · (q1·v2 - q2·v1) / Q_R`
-/// for either the baryon (`is_electron = false`) or electron (`is_electron = true`) layer.
-pub fn noether_charge_fabric(fabric: &Fabric<PhiState>, is_electron: bool) -> Vec<i64> {
-    let mut rho = vec![0i64; fabric.marks.len()];
-    let qr = Q_R as i128;
-    for m in &fabric.marks {
-        if !m.active || !matches!(m.kind, relog_dc::MarkKind::Trace) {
-            continue;
-        }
-        let deg = fabric.pair_degree(m.id) as i128;
-        if deg == 0 {
-            continue;
-        }
-        let (cur, prev) = if is_electron {
-            (m.state.qe, m.prev.qe)
-        } else {
-            (m.state.q, m.prev.q)
-        };
-        let v1 = (cur[1] - prev[1]) as i128;
-        let v2 = (cur[2] - prev[2]) as i128;
-        let num = deg * (cur[1] as i128 * v2 - cur[2] as i128 * v1);
-        rho[m.id] = div_round_i128(num, qr) as i64;
-    }
-    rho
-}
-
-/// Separate gauge-covariant Hamiltonian energy components `(KE, E₂, E₄)` for either
-/// the baryon layer (`is_electron = false`, transport `-A`) or electron layer (`is_electron = true`,
-/// transport `+A`) when `use_u1` is enabled.
+/// Hamiltonian energy components `(KE, E₂, E₄)` for either the baryon layer
+/// (`is_electron = false`) or electron layer (`is_electron = true`).
 pub fn layer_energy_components_fabric(
     fabric: &Fabric<PhiState>,
     stiffness_q: i32,
     skyrme_q: i32,
     is_electron: bool,
-    use_u1: bool,
 ) -> (i64, i64, i64) {
     let k_q = stiffness_q as i128;
     let k4_q = skyrme_q as i128;
     let scale = Q_SCALE as i128;
     let qr = Q_R as i64;
-    let q_sign = if is_electron { 1i64 } else { -1i64 };
 
     let mut ke_sum = 0i128;
     let mut pe_sum = 0i128;
@@ -450,18 +404,10 @@ pub fn layer_energy_components_fabric(
                 if !mu.active || !mv.active {
                     continue;
                 }
-                let (qu, pu, qv_raw, pv_raw) = if is_electron {
+                let (qu, pu, qv, pv) = if is_electron {
                     (mu.state.qe, mu.prev.qe, mv.state.qe, mv.prev.qe)
                 } else {
                     (mu.state.q, mu.prev.q, mv.state.q, mv.prev.q)
-                };
-                let (qv, pv) = if use_u1 {
-                    (
-                        u1_transport(qv_raw, q_sign * h.val),
-                        u1_transport(pv_raw, q_sign * h.prev_val),
-                    )
-                } else {
-                    (qv_raw, pv_raw)
                 };
                 let mut term = 0i128;
                 for c in 0..4 {
@@ -486,18 +432,7 @@ pub fn layer_energy_components_fabric(
                 let qa = get_q(a);
                 let qb = get_q(b);
                 let qc = get_q(c_id);
-                let get_a = |u: MarkId, v: MarkId| -> i64 {
-                    if use_u1 {
-                        q_sign * fabric.directed_hold_val(u, v)
-                    } else {
-                        0
-                    }
-                };
-                let corners = [
-                    (qa, u1_transport(qb, get_a(a, b)), u1_transport(qc, get_a(a, c_id))),
-                    (qb, u1_transport(qa, get_a(b, a)), u1_transport(qc, get_a(b, c_id))),
-                    (qc, u1_transport(qa, get_a(c_id, a)), u1_transport(qb, get_a(c_id, b))),
-                ];
+                let corners = [(qa, qb, qc), (qb, qa, qc), (qc, qa, qb)];
                 for &(o, i, j) in &corners {
                     let d1 = [
                         (i[0] - o[0]) as i64,

@@ -21,14 +21,12 @@ typedef struct {
     int32_t v4_q;
     int32_t em_c2_q;
     int32_t em_damp_q;
-    int32_t em_g_q;
     uint32_t axis_mask;
     int32_t e_stiffness_q;
     int32_t e_skyrme_q;
     int32_t e_keep_bulk_q;
     int32_t e_pion_m_q;
     int32_t e_v4_q;
-    int32_t em_ge_q;
     int32_t coul_damp_q;
     int32_t coul_m2_q;
     int32_t coul_g_q;
@@ -91,8 +89,6 @@ using namespace metal;
 
 constant int64_t Q_R = 65536;
 constant int64_t Q_SCALE = 4096;
-constant int64_t U1_HALF_PI = 102944;
-constant int64_t U1_TWO_PI = 411775;
 
 constant uint32_t AX_E2        = 1u << 0;
 constant uint32_t AX_E4        = 1u << 1;
@@ -118,14 +114,12 @@ struct PhiGpuParams {
     int32_t v4_q;
     int32_t em_c2_q;
     int32_t em_damp_q;
-    int32_t em_g_q;
     uint32_t axis_mask;
     int32_t e_stiffness_q;
     int32_t e_skyrme_q;
     int32_t e_keep_bulk_q;
     int32_t e_pion_m_q;
     int32_t e_v4_q;
-    int32_t em_ge_q;
     int32_t coul_damp_q;
     int32_t coul_m2_q;
     int32_t coul_g_q;
@@ -380,56 +374,6 @@ inline bool int4_eq(int4 a, int4 b) {
     return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
 }
 
-inline void eval_octant_q16(int64_t x, thread int64_t &c, thread int64_t &s) {
-    int64_t x2 = (x * x) >> 16;
-    int64_t x3 = (x2 * x) >> 16;
-    int64_t x4 = (x2 * x2) >> 16;
-    int64_t x5 = (x4 * x) >> 16;
-    int64_t x6 = (x4 * x2) >> 16;
-    c = Q_R - x2 / 2 + x4 / 24 - x6 / 720;
-    s = x - x3 / 6 + x5 / 120;
-}
-
-inline void int_cos_sin_q16(int64_t angle_q, thread int64_t &out_c, thread int64_t &out_s) {
-    if (angle_q == 0) {
-        out_c = Q_R;
-        out_s = 0;
-        return;
-    }
-    bool neg = angle_q < 0;
-    uint64_t mag = neg ? (uint64_t)(-(angle_q + 1)) + 1ULL : (uint64_t)angle_q;
-    int64_t a = (int64_t)(mag % (uint64_t)U1_TWO_PI);
-    int64_t quad = a / U1_HALF_PI;
-    int64_t rem = a - quad * U1_HALF_PI;
-    int64_t c0, s0;
-    if (rem <= U1_HALF_PI / 2) {
-        eval_octant_q16(rem, c0, s0);
-    } else {
-        int64_t cx, sx;
-        eval_octant_q16(U1_HALF_PI - rem, cx, sx);
-        c0 = sx;
-        s0 = cx;
-    }
-    int64_t c, s;
-    if (quad == 0) { c = c0; s = s0; }
-    else if (quad == 1) { c = -s0; s = c0; }
-    else if (quad == 2) { c = -c0; s = -s0; }
-    else { c = s0; s = -c0; }
-    out_c = c;
-    out_s = neg ? -s : s;
-}
-
-inline int4 u1_transport(int4 q, int64_t angle_q) {
-    if (angle_q == 0) return q;
-    int64_t c, s;
-    int_cos_sin_q16(angle_q, c, s);
-    int64_t q1 = div_round_q16((int64_t)q.y * c - (int64_t)q.z * s);
-    int64_t q2 = div_round_q16((int64_t)q.y * s + (int64_t)q.z * c);
-    q1 = clamp(q1, -Q_R, Q_R);
-    q2 = clamp(q2, -Q_R, Q_R);
-    return int4(q.x, (int32_t)q1, (int32_t)q2, q.w);
-}
-
 inline int4 project_s3(int64_t r0, int64_t r1, int64_t r2, int64_t r3, int4 fallback) {
     uint64_t n2 = (uint64_t)(r0 * r0) + (uint64_t)(r1 * r1)
                 + (uint64_t)(r2 * r2) + (uint64_t)(r3 * r3);
@@ -452,9 +396,7 @@ inline int4 step_s3_fiber(
     int32_t keep_bulk_q,
     int32_t pion_m_q,
     int32_t v4_q,
-    int32_t coul_g_q,
     int32_t coul_f_q,
-    int64_t q_sign,
     int64_t fc0, int64_t fc1, int64_t fc2, int64_t fc3,
     int64_t ex0, int64_t ex1, int64_t ex2, int64_t ex3,
     device const int4 *q_cur,
@@ -462,11 +404,9 @@ inline int4 step_s3_fiber(
     device const uint32_t *pair_off,
     device const GpuPairEntry *pairs,
     device const uint32_t *tri_off,
-    device const GpuTriEntry *tris,
-    device const int64_t *h_cur
+    device const GpuTriEntry *tris
 ) {
     int4 cur = q_cur[u];
-    bool use_u1 = ((axis_mask & AX_EM) != 0u) && (coul_g_q == 0) && (coul_f_q == 0);
     bool use_e4 = (axis_mask & AX_E4) != 0u && skyrme_q != 0;
 
     int64_t d1_0 = 0, d1_1 = 0, d1_2 = 0, d1_3 = 0;
@@ -475,12 +415,6 @@ inline int4 step_s3_fiber(
     for (uint32_t idx = p_beg; idx < p_end; ++idx) {
         GpuPairEntry pe = pairs[idx];
         int4 peer = q_cur[pe.peer];
-        if (use_u1) {
-            int64_t hv = (int64_t)pe.sign * h_cur[pe.hold_idx];
-            if (hv != 0) {
-                peer = u1_transport(peer, q_sign * hv);
-            }
-        }
         d1_0 += (int64_t)peer.x - (int64_t)cur.x;
         d1_1 += (int64_t)peer.y - (int64_t)cur.y;
         d1_2 += (int64_t)peer.z - (int64_t)cur.z;
@@ -495,16 +429,6 @@ inline int4 step_s3_fiber(
             GpuTriEntry te = tris[idx];
             int4 qb = q_cur[te.b];
             int4 qc = q_cur[te.c];
-            if (use_u1) {
-                if (te.s_ab != 0) {
-                    int64_t hv = (int64_t)te.s_ab * h_cur[te.h_ab];
-                    if (hv != 0) qb = u1_transport(qb, q_sign * hv);
-                }
-                if (te.s_ac != 0) {
-                    int64_t hv = (int64_t)te.s_ac * h_cur[te.h_ac];
-                    if (hv != 0) qc = u1_transport(qc, q_sign * hv);
-                }
-            }
             if (int4_eq(qb, cur) || int4_eq(qc, cur) || int4_eq(qb, qc)) {
                 continue;
             }
@@ -981,10 +905,10 @@ kernel void phi_step_traces(
     if (movable && use_p) {
         q_next[u] = step_s3_fiber(
             u, deg_u, p.axis_mask, p.stiffness_q, p.skyrme_q, p.keep_bulk_q,
-            p.pion_m_q, p.v4_q, p.coul_g_q, p.coul_f_q, -1,
+            p.pion_m_q, p.v4_q, p.coul_f_q,
             fcp0, fcp1, fcp2, fcp3,
             0, 0, 0, 0,
-            q_cur, q_prev, pair_off, pairs, tri_off, tris, h_cur
+            q_cur, q_prev, pair_off, pairs, tri_off, tris
         );
     } else {
         q_next[u] = q_cur[u];
@@ -1013,10 +937,10 @@ kernel void phi_step_traces(
             }
             qe_next[u] = step_s3_fiber(
                 u, deg_u, p.axis_mask, p.e_stiffness_q, p.e_skyrme_q, p.e_keep_bulk_q,
-                p.e_pion_m_q, p.e_v4_q, p.coul_g_q, p.coul_f_q, 1,
+                p.e_pion_m_q, p.e_v4_q, p.coul_f_q,
                 fce0, fce1, fce2, fce3,
                 wf0, wf1, wf2, wf3,
-                qe_cur, qe_prev, pair_off, pairs, tri_off, tris, h_cur
+                qe_cur, qe_prev, pair_off, pairs, tri_off, tris
             );
         } else {
             qe_next[u] = qe_cur[u];
@@ -1086,41 +1010,6 @@ kernel void phi_step_traces(
     }
 }
 
-// Provably fits in signed `int64_t` for all `|q| <= Q_R = 2^16`: `|s22|, |s12| <= 2^20`,
-// `|w1|, |w2| <= 2^38`, and `|w2 * pi.y - w1 * pi.z| <= 2^55 < 2^63 - 1`.
-inline int64_t e4_corner_dg(int4 qo, int4 qi, int4 qj, int64_t a_oi, int64_t a_oj, int64_t q_sign) {
-    int4 pi = u1_transport(qi, q_sign * a_oi);
-    int4 pj = u1_transport(qj, q_sign * a_oj);
-    int64_t d1_0 = (int64_t)pi.x - (int64_t)qo.x;
-    int64_t d1_1 = (int64_t)pi.y - (int64_t)qo.y;
-    int64_t d1_2 = (int64_t)pi.z - (int64_t)qo.z;
-    int64_t d1_3 = (int64_t)pi.w - (int64_t)qo.w;
-    int64_t d2_0 = (int64_t)pj.x - (int64_t)qo.x;
-    int64_t d2_1 = (int64_t)pj.y - (int64_t)qo.y;
-    int64_t d2_2 = (int64_t)pj.z - (int64_t)qo.z;
-    int64_t d2_3 = (int64_t)pj.w - (int64_t)qo.w;
-    int64_t s22 = div_round_q16(d2_0*d2_0 + d2_1*d2_1 + d2_2*d2_2 + d2_3*d2_3);
-    int64_t s12 = div_round_q16(d1_0*d2_0 + d1_1*d2_1 + d1_2*d2_2 + d1_3*d2_3);
-    int64_t w1 = s22 * d1_1 - s12 * d2_1;
-    int64_t w2 = s22 * d1_2 - s12 * d2_2;
-    return q_sign * (w2 * (int64_t)pi.y - w1 * (int64_t)pi.z);
-}
-
-inline int64_t e4_edge_current(
-    int4 qu, int4 qv, int4 qc,
-    int64_t a_uv, int64_t a_uc, int64_t a_vc,
-    int64_t q_sign, int32_t em_g, int32_t k2, int32_t k4
-) {
-    if (em_g == 0 || k2 == 0 || k4 == 0) return 0;
-    int64_t dg_u = e4_corner_dg(qu, qv, qc, a_uv, a_uc, q_sign);
-    int64_t dg_v = e4_corner_dg(qv, qu, qc, -a_uv, a_vc, q_sign);
-    int64_t diff = dg_u - dg_v;
-    if (diff == 0) return 0;
-    int64_t coeff = -(int64_t)em_g * (int64_t)k4;
-    uint64_t den = 3ULL * (uint64_t)k2 * (uint64_t)Q_SCALE * (uint64_t)Q_R * (uint64_t)Q_R;
-    return mul_div_round_i128(diff, coeff, den);
-}
-
 kernel void phi_step_holds(
     constant PhiGpuParams &p                  [[buffer(0)]],
     device const int4 *q_cur                  [[buffer(1)]],
@@ -1155,19 +1044,7 @@ kernel void phi_step_holds(
     bool use_p = (p.axis_mask & AX_E2) != 0u;
     bool use_e = (p.axis_mask & AX_ELECTRON) != 0u;
     bool use_iso = (p.axis_mask & AX_ISOSPIN) != 0u;
-    bool use_phase_mode = (p.coul_g_q == 0 && p.coul_f_q == 0);
-    bool need_p = use_phase_mode && (p.em_g_q != 0) && use_p;
-    bool need_e = use_phase_mode && (p.em_ge_q != 0) && use_e;
-    bool need_e4_p = use_phase_mode && ((p.axis_mask & AX_E4) != 0u) && use_p
-        && p.em_g_q != 0 && p.stiffness_q != 0 && p.skyrme_q != 0;
-    bool need_e4_e = use_phase_mode && ((p.axis_mask & AX_E4) != 0u) && use_e
-        && p.em_ge_q != 0 && p.e_stiffness_q != 0 && p.e_skyrme_q != 0;
     bool need_jq = (p.coul_g_q != 0) && (use_p || use_e);
-
-    int4 qu_p = (need_p || need_e4_p || (need_jq && use_p)) ? q_cur[uv.u] : int4(0);
-    int4 qv_p = (need_p || need_e4_p || (need_jq && use_p)) ? q_cur[uv.v] : int4(0);
-    int4 qu_e = (need_e || need_e4_e || (need_jq && use_e)) ? qe_cur[uv.u] : int4(0);
-    int4 qv_e = (need_e || need_e4_e || (need_jq && use_e)) ? qe_cur[uv.v] : int4(0);
 
     int64_t net_curl = 0;
     uint32_t beg = edge_tri_off[h];
@@ -1187,20 +1064,13 @@ kernel void phi_step_holds(
             }
             net_curl += s128_div_round_pow12(num);
         }
-
-        if (need_e4_p) {
-            net_curl -= e4_edge_current(
-                qu_p, qv_p, q_cur[et.c], val, a_uc, a_vc, -1, p.em_g_q, p.stiffness_q, p.skyrme_q
-            );
-        }
-        if (need_e4_e) {
-            net_curl -= e4_edge_current(
-                qu_e, qv_e, qe_cur[et.c], val, a_uc, a_vc, 1, p.em_ge_q, p.e_stiffness_q, p.e_skyrme_q
-            );
-        }
     }
 
     if (need_jq) {
+        int4 qu_p = use_p ? q_cur[uv.u] : int4(0);
+        int4 qv_p = use_p ? q_cur[uv.v] : int4(0);
+        int4 qu_e = use_e ? qe_cur[uv.u] : int4(0);
+        int4 qv_e = use_e ? qe_cur[uv.v] : int4(0);
         int4 pu_p = use_p ? q_prev[uv.u] : int4(0);
         int4 pv_p = use_p ? q_prev[uv.v] : int4(0);
         int4 pu_e = use_e ? qe_prev[uv.u] : int4(0);
@@ -1233,27 +1103,8 @@ kernel void phi_step_holds(
     }
 
     int64_t e_old = val - prev_val;
-    int64_t j_net = 0;
-    if (need_p || need_e) {
-        int64_t c, s;
-        int_cos_sin_q16(val, c, s);
-        uint64_t den = (uint64_t)Q_R * (uint64_t)Q_R * (uint64_t)Q_SCALE;
-        if (need_p) {
-            int64_t u1 = (int64_t)qu_p.y, u2 = (int64_t)qu_p.z;
-            int64_t v1 = (int64_t)qv_p.y, v2 = (int64_t)qv_p.z;
-            int64_t raw_p = (u1 * v2 - u2 * v1) * c - (u1 * v1 + u2 * v2) * s;
-            j_net += mul_div_round_i128(raw_p, (int64_t)p.em_g_q, den);
-        }
-        if (need_e) {
-            int64_t u1 = (int64_t)qu_e.y, u2 = (int64_t)qu_e.z;
-            int64_t v1 = (int64_t)qv_e.y, v2 = (int64_t)qv_e.z;
-            int64_t raw_e = (u1 * v2 - u2 * v1) * c + (u1 * v1 + u2 * v2) * s;
-            j_net -= mul_div_round_i128(raw_e, (int64_t)p.em_ge_q, den);
-        }
-    }
-
     int64_t div_grad = hold_div[uv.u] - hold_div[uv.v];
-    int64_t e_new = e_old - net_curl - div_grad + j_net;
+    int64_t e_new = e_old - net_curl - div_grad;
     h_next[h] = val + e_new;
 }
 )METAL";

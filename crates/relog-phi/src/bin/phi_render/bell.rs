@@ -399,7 +399,7 @@ pub fn run_bell_scene(opts: &CliOpts) {
         pion_m_q: 8,
         keep_bulk_q: 4_070,
         em_c2_q: 192,
-        em_g_q: 256,
+        coul_g_q: 512,
         ..PhiAlgebra::default()
     };
 

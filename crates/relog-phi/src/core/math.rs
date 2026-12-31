@@ -96,22 +96,6 @@ pub fn s3_equator_spinor(angle_q: i64, sign: i8) -> [i32; 4] {
     }
 }
 
-/// Parallel-transport an `S³` state `q` by `U(1)` angle `angle_q` (rotates charged `(q1, q2)` doublet,
-/// leaves neutral `(q0, q3)` invariant).
-#[inline]
-pub fn u1_transport(q: [i32; 4], angle_q: i64) -> [i32; 4] {
-    if angle_q == 0 {
-        return q;
-    }
-    let (c, s) = int_cos_sin_q16(angle_q);
-    let qr = Q_R as i64;
-    let q1 = div_round_i64(q[1] as i64 * c - q[2] as i64 * s, qr)
-        .clamp(-qr, qr) as i32;
-    let q2 = div_round_i64(q[1] as i64 * s + q[2] as i64 * c, qr)
-        .clamp(-qr, qr) as i32;
-    [q[0], q1, q2, q[3]]
-}
-
 /// Exact bit-identical rounded division by `Q_R = 2^16 = 65 536`.
 #[inline]
 pub fn div_round_q16(a: i64) -> i64 {

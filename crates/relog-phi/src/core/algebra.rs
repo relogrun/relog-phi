@@ -33,75 +33,6 @@ fn has_bit(mask: u32, ax: AxisId) -> bool {
 }
 
 #[inline]
-fn u1_pair_norm(o: [i32; 4], p: [i32; 4], angle_q: i64) -> i64 {
-    if angle_q == 0 {
-        let d0 = p[0] as i64 - o[0] as i64;
-        let d1 = p[1] as i64 - o[1] as i64;
-        let d2 = p[2] as i64 - o[2] as i64;
-        let d3 = p[3] as i64 - o[3] as i64;
-        return ((d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) as u64).isqrt() as i64;
-    }
-    let (c, s) = int_cos_sin_q16(angle_q);
-    let (o0, o1, o2, o3) = (o[0] as i128, o[1] as i128, o[2] as i128, o[3] as i128);
-    let (p0, p1, p2, p3) = (p[0] as i128, p[1] as i128, p[2] as i128, p[3] as i128);
-    let n_o = o0 * o0 + o1 * o1 + o2 * o2 + o3 * o3;
-    let n_p = p0 * p0 + p1 * p1 + p2 * p2 + p3 * p3;
-    let dot_rot = div_round_i128(
-        (o1 * p1 + o2 * p2) * (c as i128) + (o1 * p2 - o2 * p1) * (s as i128),
-        Q_R as i128,
-    );
-    let n2 = (n_o + n_p - 2 * (o0 * p0 + o3 * p3 + dot_rot)).max(0) as u128;
-    isqrt_u128(n2) as i64
-}
-
-#[inline]
-fn e4_corner_dg(qo: [i32; 4], qi: [i32; 4], qj: [i32; 4], a_oi: i64, a_oj: i64, q_sign: i64) -> i128 {
-    let pi = u1_transport(qi, q_sign * a_oi);
-    let pj = u1_transport(qj, q_sign * a_oj);
-    let d1 = [
-        (pi[0] - qo[0]) as i64,
-        (pi[1] - qo[1]) as i64,
-        (pi[2] - qo[2]) as i64,
-        (pi[3] - qo[3]) as i64,
-    ];
-    let d2 = [
-        (pj[0] - qo[0]) as i64,
-        (pj[1] - qo[1]) as i64,
-        (pj[2] - qo[2]) as i64,
-        (pj[3] - qo[3]) as i64,
-    ];
-    let s22 = div_round_q16(d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2] + d2[3] * d2[3]) as i128;
-    let s12 = div_round_q16(d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2] + d1[3] * d2[3]) as i128;
-    let w1 = s22 * d1[1] as i128 - s12 * d2[1] as i128;
-    let w2 = s22 * d1[2] as i128 - s12 * d2[2] as i128;
-    (q_sign as i128) * (w2 * pi[1] as i128 - w1 * pi[2] as i128)
-}
-
-#[inline]
-fn e4_edge_current(
-    qs: [[i32; 4]; 3],
-    a: [i64; 3],
-    q_sign: i64,
-    couplings: (i32, i32, i32),
-) -> i64 {
-    let (em_g, k2, k4) = couplings;
-    if em_g == 0 || k2 == 0 || k4 == 0 {
-        return 0;
-    }
-    let [qu, qv, qc] = qs;
-    let [a_uv, a_uc, a_vc] = a;
-    let dg_u = e4_corner_dg(qu, qv, qc, a_uv, a_uc, q_sign);
-    let dg_v = e4_corner_dg(qv, qu, qc, -a_uv, a_vc, q_sign);
-    let diff = dg_u - dg_v;
-    if diff == 0 {
-        return 0;
-    }
-    let num = -(em_g as i128) * (k4 as i128) * diff;
-    let den = 3i128 * (k2 as i128) * (Q_SCALE as i128) * (Q_R as i128) * (Q_R as i128);
-    div_round_i128(num, den) as i64
-}
-
-#[inline]
 fn diff2_fiber(a: [i64; 4], b: [i64; 4]) -> ([i64; 4], i64) {
     if a == [0; 4] || b == [0; 4] || a == b {
         return ([0; 4], 0);
@@ -585,171 +516,6 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         }
     }
 
-    #[inline]
-    fn diff1_on_hold(
-        &self,
-        origin: &PhiState,
-        peer: &PhiState,
-        hold_val: i64,
-        _hold_prev: i64,
-        axes: &[AxisId],
-    ) -> (S3Diff, AxisId, i64) {
-        let mask = axes_bits(axes);
-        let use_u1_transport =
-            has_bit(mask, AXIS_EM) && hold_val != 0 && self.coul_g_q == 0 && self.coul_f_q == 0;
-        let use_p = has_bit(mask, AXIS_E2);
-        let use_el = has_bit(mask, AXIS_ELECTRON);
-        if !use_u1_transport || (!use_p && !use_el) {
-            return self.diff1(origin, peer, axes);
-        }
-        let (dp, mag_p) = if use_p {
-            let pt = u1_transport(peer.q, -hold_val);
-            let d = [
-                pt[0] as i64 - origin.q[0] as i64,
-                pt[1] as i64 - origin.q[1] as i64,
-                pt[2] as i64 - origin.q[2] as i64,
-                pt[3] as i64 - origin.q[3] as i64,
-            ];
-            (d, u1_pair_norm(origin.q, peer.q, hold_val))
-        } else {
-            let d = [
-                peer.q[0] as i64 - origin.q[0] as i64,
-                peer.q[1] as i64 - origin.q[1] as i64,
-                peer.q[2] as i64 - origin.q[2] as i64,
-                peer.q[3] as i64 - origin.q[3] as i64,
-            ];
-            let np2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + d[3] * d[3]) as u64;
-            (d, np2.isqrt() as i64)
-        };
-        let use_e_any = use_el || has_bit(mask, AXIS_CHARGE_L);
-        let (de, mag_e) = if use_el {
-            // Electronic layer carries opposite `U(1)` charge `-1`: transport peer by `+A`.
-            let pt = u1_transport(peer.qe, hold_val);
-            let d = [
-                pt[0] as i64 - origin.qe[0] as i64,
-                pt[1] as i64 - origin.qe[1] as i64,
-                pt[2] as i64 - origin.qe[2] as i64,
-                pt[3] as i64 - origin.qe[3] as i64,
-            ];
-            (d, u1_pair_norm(origin.qe, peer.qe, -hold_val))
-        } else if use_e_any {
-            let d = [
-                peer.qe[0] as i64 - origin.qe[0] as i64,
-                peer.qe[1] as i64 - origin.qe[1] as i64,
-                peer.qe[2] as i64 - origin.qe[2] as i64,
-                peer.qe[3] as i64 - origin.qe[3] as i64,
-            ];
-            let ne2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + d[3] * d[3]) as u64;
-            (d, ne2.isqrt() as i64)
-        } else {
-            ([0; 4], 0)
-        };
-        let use_em = has_bit(mask, AXIS_EM);
-        let use_iso = has_bit(mask, AXIS_ISOSPIN);
-        let dphi = if use_em {
-            peer.phi as i64 - origin.phi as i64
-        } else {
-            0
-        };
-        let diso = if use_iso {
-            peer.iso as i64 - origin.iso as i64
-        } else {
-            0
-        };
-        let mut mag = if use_e_any {
-            if use_p { mag_p.max(mag_e) } else { mag_e }
-        } else {
-            mag_p
-        };
-        if use_em {
-            mag = mag.max(dphi.abs());
-        }
-        if use_iso {
-            mag = mag.max(diso.abs());
-        }
-        (
-            S3Diff {
-                dp,
-                de,
-                dphi,
-                diso,
-                ..S3Diff::default()
-            },
-            AXIS_E2,
-            mag,
-        )
-    }
-
-    #[inline]
-    fn diff1_on_hold_vec(
-        &self,
-        origin: &PhiState,
-        peer: &PhiState,
-        hold_val: i64,
-        _hold_prev: i64,
-        axes: &[AxisId],
-    ) -> S3Diff {
-        let mask = axes_bits(axes);
-        let use_u1_transport =
-            has_bit(mask, AXIS_EM) && hold_val != 0 && self.coul_g_q == 0 && self.coul_f_q == 0;
-        let use_p = has_bit(mask, AXIS_E2);
-        let use_el = has_bit(mask, AXIS_ELECTRON);
-        if !use_u1_transport || (!use_p && !use_el) {
-            return self.diff1_vec(origin, peer, axes);
-        }
-        let dp = if use_p {
-            let pt = u1_transport(peer.q, -hold_val);
-            [
-                pt[0] as i64 - origin.q[0] as i64,
-                pt[1] as i64 - origin.q[1] as i64,
-                pt[2] as i64 - origin.q[2] as i64,
-                pt[3] as i64 - origin.q[3] as i64,
-            ]
-        } else {
-            [
-                peer.q[0] as i64 - origin.q[0] as i64,
-                peer.q[1] as i64 - origin.q[1] as i64,
-                peer.q[2] as i64 - origin.q[2] as i64,
-                peer.q[3] as i64 - origin.q[3] as i64,
-            ]
-        };
-        let de = if use_el {
-            let pt = u1_transport(peer.qe, hold_val);
-            [
-                pt[0] as i64 - origin.qe[0] as i64,
-                pt[1] as i64 - origin.qe[1] as i64,
-                pt[2] as i64 - origin.qe[2] as i64,
-                pt[3] as i64 - origin.qe[3] as i64,
-            ]
-        } else if has_bit(mask, AXIS_CHARGE_L) {
-            [
-                peer.qe[0] as i64 - origin.qe[0] as i64,
-                peer.qe[1] as i64 - origin.qe[1] as i64,
-                peer.qe[2] as i64 - origin.qe[2] as i64,
-                peer.qe[3] as i64 - origin.qe[3] as i64,
-            ]
-        } else {
-            [0; 4]
-        };
-        let dphi = if has_bit(mask, AXIS_EM) {
-            peer.phi as i64 - origin.phi as i64
-        } else {
-            0
-        };
-        let diso = if has_bit(mask, AXIS_ISOSPIN) {
-            peer.iso as i64 - origin.iso as i64
-        } else {
-            0
-        };
-        S3Diff {
-            dp,
-            de,
-            dphi,
-            diso,
-            ..S3Diff::default()
-        }
-    }
-
     fn enable_hold_dynamics(&self, axes: &[AxisId]) -> bool {
         axes.contains(&AXIS_EM)
     }
@@ -782,48 +548,6 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         div_round_i128(num, Q_SCALE as i128) as i64
     }
 
-    fn tri_hold_current(
-        &self,
-        states: [&PhiState; 3],
-        hold_vals: [i64; 3],
-        axes: &[AxisId],
-    ) -> [i64; 3] {
-        if !axes.contains(&AXIS_EM)
-            || !axes.contains(&AXIS_E4)
-            || self.coul_g_q != 0
-            || self.coul_f_q != 0
-        {
-            return [0, 0, 0];
-        }
-        let need_p =
-            axes.contains(&AXIS_E2) && self.em_g_q != 0 && self.stiffness_q != 0 && self.skyrme_q != 0;
-        let need_e = axes.contains(&AXIS_ELECTRON)
-            && self.em_ge_q != 0
-            && self.e_stiffness_q != 0
-            && self.e_skyrme_q != 0;
-        if !need_p && !need_e {
-            return [0, 0, 0];
-        }
-        let [sa, sb, sc] = states;
-        let [v_ab, v_bc, v_ca] = hold_vals;
-        let mut out = [0i64; 3];
-        if need_p {
-            let (qa, qb, qc) = (sa.q, sb.q, sc.q);
-            let c_p = (self.em_g_q, self.stiffness_q, self.skyrme_q);
-            out[0] += e4_edge_current([qa, qb, qc], [v_ab, -v_ca, v_bc], -1, c_p);
-            out[1] += e4_edge_current([qb, qc, qa], [v_bc, -v_ab, v_ca], -1, c_p);
-            out[2] += e4_edge_current([qc, qa, qb], [v_ca, -v_bc, v_ab], -1, c_p);
-        }
-        if need_e {
-            let (qa, qb, qc) = (sa.qe, sb.qe, sc.qe);
-            let c_e = (self.em_ge_q, self.e_stiffness_q, self.e_skyrme_q);
-            out[0] += e4_edge_current([qa, qb, qc], [v_ab, -v_ca, v_bc], 1, c_e);
-            out[1] += e4_edge_current([qb, qc, qa], [v_bc, -v_ab, v_ca], 1, c_e);
-            out[2] += e4_edge_current([qc, qa, qb], [v_ca, -v_bc, v_ab], 1, c_e);
-        }
-        out
-    }
-
     fn hold_step(
         &self,
         u: &PhiState,
@@ -839,27 +563,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
             return val;
         }
         let e_old = val - prev_val;
-        let use_phase_mode = self.coul_g_q == 0 && self.coul_f_q == 0;
-        let need_p = use_phase_mode && self.em_g_q != 0 && axes.contains(&AXIS_E2);
-        let need_e = use_phase_mode && self.em_ge_q != 0 && axes.contains(&AXIS_ELECTRON);
-        let mut j_net = 0i64;
-        if need_p || need_e {
-            let (c, s) = int_cos_sin_q16(val);
-            let den = (Q_R as i128) * (Q_R as i128) * (Q_SCALE as i128);
-            if need_p {
-                let (u1, u2) = (u.q[1] as i128, u.q[2] as i128);
-                let (v1, v2) = (v.q[1] as i128, v.q[2] as i128);
-                let raw_p = (u1 * v2 - u2 * v1) * (c as i128) - (u1 * v1 + u2 * v2) * (s as i128);
-                j_net += div_round_i128(raw_p * (self.em_g_q as i128), den) as i64;
-            }
-            if need_e {
-                let (u1, u2) = (u.qe[1] as i128, u.qe[2] as i128);
-                let (v1, v2) = (v.qe[1] as i128, v.qe[2] as i128);
-                let raw_e = (u1 * v2 - u2 * v1) * (c as i128) + (u1 * v1 + u2 * v2) * (s as i128);
-                j_net -= div_round_i128(raw_e * (self.em_ge_q as i128), den) as i64;
-            }
-        }
-        let e_new = e_old - coupling.curl - coupling.div_grad + j_net;
+        let e_new = e_old - coupling.curl - coupling.div_grad;
         val + e_new
     }
 
@@ -1087,26 +791,6 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         let do_p = has_bit(mask, AXIS_E2) && self.skyrme_q != 0;
         let do_e = has_bit(mask, AXIS_ELECTRON) && self.e_skyrme_q != 0;
         do_p || do_e
-    }
-
-    fn enable_tri_hold_current(&self, axes: &[AxisId]) -> bool {
-        let mask = axes_bits(axes);
-        if !has_bit(mask, AXIS_EM)
-            || !has_bit(mask, AXIS_E4)
-            || self.coul_g_q != 0
-            || self.coul_f_q != 0
-        {
-            return false;
-        }
-        let need_p = has_bit(mask, AXIS_E2)
-            && self.em_g_q != 0
-            && self.stiffness_q != 0
-            && self.skyrme_q != 0;
-        let need_e = has_bit(mask, AXIS_ELECTRON)
-            && self.em_ge_q != 0
-            && self.e_stiffness_q != 0
-            && self.e_skyrme_q != 0;
-        need_p || need_e
     }
 
     fn enable_quad_diff3(&self, axes: &[AxisId]) -> bool {
@@ -1570,7 +1254,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
                 return None;
             }
             if local_flux >= (hold_val as i128) {
-                let live_wave = axes.contains(&AXIS_E2) || self.em_g_q != 0;
+                let live_wave = axes.contains(&AXIS_E2) || self.coul_g_q != 0;
                 if live_wave
                     && state.qe == [Q_R, 0, 0, 0]
                     && state.q[1] == 0
@@ -1614,7 +1298,7 @@ impl DistinctionAlgebra<PhiState> for PhiAlgebra {
         axes: &[AxisId],
     ) -> i64 {
         if axes.contains(&AXIS_BELL) {
-            let live_wave = axes.contains(&AXIS_E2) || self.em_g_q != 0;
+            let live_wave = axes.contains(&AXIS_E2) || self.coul_g_q != 0;
             let (sx, sy) = if live_wave {
                 if winner_state.qe != [Q_R, 0, 0, 0] {
                     let sv = s3_spin_vec(winner_state.qe);

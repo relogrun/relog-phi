@@ -13,19 +13,48 @@
 //! - **09A-3 (`CoulombShellScreening`):** `He` (`1s²`), `Li` (`1s² + 2s¹` core screening), and
 //!   `Li + H → Li⁺ H⁻` (`2 + 2` closed shells without `L = 4` collapse onto `Li`).
 
-use relog_dc::{MarkId, RegimeSpec};
+use relog_dc::{MarkId, MarkKind, RegimeSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::core::algebra::{
-    AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_V4, FieldConfig, PhiAlgebra,
-    PhiState, Q_R, Q_SCALE, coulomb_energy_fabric, electron_potential_energy_fabric,
-    em_energy_fabric, layer_energy_components_fabric, potential_energy_fabric, project_s3,
-    q_mul_s3,
+    AXIS_CHARGE_L, AXIS_DAMP, AXIS_E2, AXIS_E4, AXIS_ELECTRON, AXIS_EM, AXIS_V4, AXIS_VALENCE,
+    FieldConfig, PhiAlgebra, PhiState, Q_R, Q_SCALE, coulomb_energy_fabric,
+    electron_potential_energy_fabric, em_energy_fabric, layer_energy_components_fabric,
+    potential_energy_fabric, project_s3, q_mul_s3,
 };
 use crate::core::gpu::GpuBatch;
 use crate::core::space::{GraphConfig, PhiSpace};
 use crate::experiments::exp_04_solitons::closed_s3_tangent_coords;
-use crate::experiments::exp_08_chemistry::inspect_valence_fold;
+
+/// Evaluate native `relog-dc` shell closure `Fold(AXIS_VALENCE, AXIS_CHARGE_L)` around `anchor`.
+pub fn inspect_valence_fold(
+    space: &PhiSpace,
+    anchor: MarkId,
+    radius: u32,
+    alg: &PhiAlgebra,
+) -> (bool, i64) {
+    let mut fab = space.fabric.clone();
+    let reg = fab.add_regime(
+        RegimeSpec {
+            tag: 89,
+            active_axes: vec![AXIS_VALENCE, AXIS_CHARGE_L],
+            hold_limit: 1000,
+            closure_window: 2,
+            ..Default::default()
+        },
+        PhiState::rest(),
+    );
+    let traces: Vec<MarkId> = (0..space.len()).filter(|&u| space.is_trace(u)).collect();
+    fab.bind_scope(reg, traces);
+    let fold_id = fab.watch_fold(reg, anchor, Some(radius), PhiState::rest());
+    for _ in 0..3 {
+        fab.step_regime(reg, alg);
+    }
+    match &fab.marks[fold_id].kind {
+        MarkKind::Folded(fv) => (fv.closed, fv.invariant),
+        _ => (false, 0),
+    }
+}
 
 fn default_coul_relax_keep_q() -> i32 {
     3650
@@ -101,9 +130,8 @@ impl CoulombMatterParams {
                 self.e_keep_bulk_q,
                 self.e_pion_m_q,
                 self.e_v4_q,
-                0,
             )
-            .with_em(self.em_c2_q, self.em_damp_q, 0)
+            .with_em(self.em_c2_q, self.em_damp_q)
             .with_em_charge(
                 self.coul_damp_q,
                 self.coul_m2_q,
@@ -507,7 +535,7 @@ fn shell_lepton_weight(
 
 fn electron_energy(space: &PhiSpace, alg: &PhiAlgebra) -> i64 {
     let (ke, e2e, e4e) =
-        layer_energy_components_fabric(&space.fabric, alg.e_stiffness_q, alg.e_skyrme_q, true, false);
+        layer_energy_components_fabric(&space.fabric, alg.e_stiffness_q, alg.e_skyrme_q, true);
     let (epie, ev4e) = electron_potential_energy_fabric(&space.fabric, alg.e_pion_m_q, alg.e_v4_q);
     let _ = potential_energy_fabric(&space.fabric, alg.pion_m_q, alg.v4_q);
     ke + e2e + e4e + epie + ev4e
@@ -573,8 +601,8 @@ fn relax_coulomb(
             keep_bulk_q: Q_SCALE,
             ..FieldConfig::default()
         })
-        .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_em(params.em_c2_q, params.em_damp_q, 0)
+        .with_electron(0, 0, Q_SCALE, 0, 0)
+        .with_em(params.em_c2_q, params.em_damp_q)
         .with_em_charge(
             params.coul_damp_q,
             params.coul_m2_q,
@@ -934,8 +962,6 @@ pub struct JointU1CoulombConfig {
     pub params: CoulombMatterParams,
     pub em_c2_q: i32,
     pub em_damp_q: i32,
-    pub em_g_q: i32,
-    pub em_ge_q: i32,
     pub relax_ticks: usize,
     pub dress_ticks: usize,
     pub evolve_ticks: usize,
@@ -991,7 +1017,7 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
         p_rel.nuclear.keep_bulk_q = cfg.params.relax_keep_q;
         p_rel.e_keep_bulk_q = cfg.params.relax_keep_q;
         p_rel.coul_f_q = 0;
-        let alg_rel = p_rel.to_algebra().with_em(cfg.em_c2_q, cfg.em_damp_q, 0);
+        let alg_rel = p_rel.to_algebra().with_em(cfg.em_c2_q, cfg.em_damp_q);
         batch.step_n_resident(&mut s.fabric, reg, &alg_rel, cfg.relax_ticks);
     }
     if cfg.dress_ticks > 0 {
@@ -1001,8 +1027,8 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
             keep_bulk_q: Q_SCALE,
             ..FieldConfig::default()
         })
-        .with_electron(0, 0, Q_SCALE, 0, 0, 0)
-        .with_em(cfg.em_c2_q, cfg.em_damp_q, 0)
+        .with_electron(0, 0, Q_SCALE, 0, 0)
+        .with_em(cfg.em_c2_q, cfg.em_damp_q)
         .with_em_charge(
             cfg.params.coul_damp_q,
             cfg.params.coul_m2_q,
@@ -1021,11 +1047,10 @@ pub fn run_joint_u1_coulomb(cfg: &JointU1CoulombConfig) -> JointU1CoulombReport 
         layer_com_rms(&s, &pos, false).0,
         layer_com_rms(&s, &pos, true).0,
     );
-    let mut alg_ev = cfg
+    let alg_ev = cfg
         .params
         .to_algebra()
-        .with_em(cfg.em_c2_q, cfg.em_damp_q, cfg.em_g_q);
-    alg_ev.em_ge_q = cfg.em_ge_q;
+        .with_em(cfg.em_c2_q, cfg.em_damp_q);
     batch.step_n_resident(&mut s.fabric, reg, &alg_ev, cfg.evolve_ticks);
 
     let d_final = dist3(
