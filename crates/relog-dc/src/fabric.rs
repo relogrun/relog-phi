@@ -1869,6 +1869,130 @@ impl<S: Clone> Fabric<S> {
         }
     }
 
+    /// Exact Dey–Edelsbrunner–Guha 3D simplicial link condition for edge contraction `(u, v) -> u`:
+    /// guarantees that contracting `(u, v)` preserves closed 3-manifold topology (`∂T = 0`,
+    /// no pinched faces/edges, no collapsed duplicate tetrahedra).
+    /// Returns `true` vacuously when neither `u` nor `v` has incident 4-ary `Link` holds.
+    fn satisfies_3d_link_condition(&self, u: MarkId, v: MarkId) -> bool {
+        let mut quads_u: Vec<[MarkId; 4]> = Vec::new();
+        let mut quads_v: Vec<[MarkId; 4]> = Vec::new();
+        for &hid in &self.incident[u] {
+            let h = &self.holds[hid];
+            if h.active && h.kind == HoldKind::Link && h.members.len() == 4 {
+                quads_u.push([h.members[0], h.members[1], h.members[2], h.members[3]]);
+            }
+        }
+        for &hid in &self.incident[v] {
+            let h = &self.holds[hid];
+            if h.active && h.kind == HoldKind::Link && h.members.len() == 4 {
+                quads_v.push([h.members[0], h.members[1], h.members[2], h.members[3]]);
+            }
+        }
+        if quads_u.is_empty() && quads_v.is_empty() {
+            return true;
+        }
+
+        // Collect 0-simplices `w` and 1-simplices `(a, b)` in `Lk(u, v)` (quads containing both `u` and `v`).
+        let mut lk0_uv: Vec<MarkId> = Vec::new();
+        let mut lk1_uv: Vec<(MarkId, MarkId)> = Vec::new();
+        for &q in &quads_u {
+            if !q.contains(&v) {
+                continue;
+            }
+            let mut rem = [0usize; 2];
+            let mut k = 0usize;
+            for &m in &q {
+                if m != u && m != v {
+                    rem[k] = m;
+                    k += 1;
+                }
+            }
+            if k == 2 {
+                let (a, b) = if rem[0] < rem[1] {
+                    (rem[0], rem[1])
+                } else {
+                    (rem[1], rem[0])
+                };
+                lk0_uv.push(a);
+                lk0_uv.push(b);
+                lk1_uv.push((a, b));
+            }
+        }
+        if lk1_uv.len() < 3 {
+            return false;
+        }
+        lk0_uv.sort_unstable();
+        lk0_uv.dedup();
+        lk1_uv.sort_unstable();
+        lk1_uv.dedup();
+
+        // 1. 0-link condition: `Lk_0(u) ∩ Lk_0(v) == Lk_0(u, v)`.
+        for w in self.common_pair_neighbors(u, v) {
+            if lk0_uv.binary_search(&w).is_err() {
+                return false;
+            }
+        }
+
+        // Collect `Lk_1(u)` (edges `{a, b}` with `a, b ∉ {u, v}` forming a face `(u, a, b)` of a quad at `u`).
+        let mut lk1_u: Vec<(MarkId, MarkId)> = Vec::new();
+        for &q in &quads_u {
+            let mut others = [0usize; 3];
+            let mut k = 0usize;
+            for &m in &q {
+                if m != u {
+                    others[k] = m;
+                    k += 1;
+                }
+            }
+            if k == 3 {
+                for &(x, y) in &[
+                    (others[0], others[1]),
+                    (others[0], others[2]),
+                    (others[1], others[2]),
+                ] {
+                    if x != v && y != v {
+                        lk1_u.push(if x < y { (x, y) } else { (y, x) });
+                    }
+                }
+            }
+        }
+        lk1_u.sort_unstable();
+        lk1_u.dedup();
+
+        // 2. 1-link & 2-link conditions over all surviving quads at `v`.
+        for &q in &quads_v {
+            if q.contains(&u) {
+                continue;
+            }
+            let mut others = [0usize; 3];
+            let mut k = 0usize;
+            for &m in &q {
+                if m != v {
+                    others[k] = m;
+                    k += 1;
+                }
+            }
+            if k == 3 {
+                // 2-link: `Lk_2(u) ∩ Lk_2(v) == ∅` (no existing quad `(u, a, b, c)`).
+                if self.has_quad_hold(u, others[0], others[1], others[2]) {
+                    return false;
+                }
+                // 1-link: every `(a, b) ∈ Lk_1(u) ∩ Lk_1(v)` must lie in `Lk_1(u, v)`.
+                for &(x, y) in &[
+                    (others[0], others[1]),
+                    (others[0], others[2]),
+                    (others[1], others[2]),
+                ] {
+                    let edge = if x < y { (x, y) } else { (y, x) };
+                    if lk1_u.binary_search(&edge).is_ok() && lk1_uv.binary_search(&edge).is_err() {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     fn apply_merge<A: DistinctionAlgebra<S>>(
         &mut self,
         regime: MarkId,
@@ -1934,6 +2058,9 @@ impl<S: Clone> Fabric<S> {
                     continue;
                 }
             }
+            if !self.satisfies_3d_link_condition(u, v) {
+                continue;
+            }
             let kept_cur = self.marks[u].state.clone();
             let kept_prev = self.marks[u].prev.clone();
             let drop_cur = self.marks[v].state.clone();
@@ -1961,6 +2088,7 @@ impl<S: Clone> Fabric<S> {
                             self.deactivate_hold(ve_id);
                             continue;
                         }
+                        let old_len = self.holds[ve_id].members.len();
                         let old_val = self.holds[ve_id].val;
                         let old_prev = self.holds[ve_id].prev_val;
                         let mut new_members: Vec<MarkId> = Vec::new();
@@ -1971,6 +2099,9 @@ impl<S: Clone> Fabric<S> {
                             }
                         }
                         self.deactivate_hold(ve_id);
+                        if new_members.len() != old_len {
+                            continue;
+                        }
                         let duplicate = match new_members.len() {
                             2 => self.has_pair_hold(new_members[0], new_members[1]),
                             3 => self.has_triple_hold(

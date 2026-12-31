@@ -318,6 +318,67 @@ fn split_and_merge_preserve_fabric_integrity() {
     }
     assert_eq!(seen, s.active_trace_count(), "fabric disconnected after splits/merges");
     assert_exact_triples(&s);
+    assert_eq!(
+        s.verify_closed_s3_boundary(),
+        0,
+        "closed S³ boundary ∂T = 0 must hold after coupled splits and merges"
+    );
+
+    // Aggressive pure-Merge coarsening stress test on a freshly unfolded closed S³:
+    // even with unrestricted `merge_max_extra = Some(64)` (so only the 3D link condition guards
+    // topology), oriented 3-manifold closure `∂T = 0` and Euler characteristic `V - E + F - T == 0`
+    // must remain exact!
+    let mut s_coarse = PhiSpace::new(GraphConfig::closed_s3(), 7);
+    s_coarse.grow_to(800, 200);
+    let nc = s_coarse.len();
+    for u in 0..nc {
+        if s_coarse.is_trace(u) {
+            s_coarse.fabric.marks[u].state = PhiState::rest();
+            s_coarse.fabric.marks[u].prev = PhiState::rest();
+        }
+    }
+    let reg_c = s_coarse.fabric.add_regime(
+        RegimeSpec {
+            tag: 2,
+            active_axes: vec![AXIS_E2],
+            allow_merge: true,
+            merge_floor: 100,
+            merge_cap: 64,
+            merge_max_extra: Some(64),
+            min_traces: 100,
+            ..Default::default()
+        },
+        PhiState::rest(),
+    );
+    s_coarse
+        .fabric
+        .bind_scope(reg_c, (0..nc).filter(|&u| s_coarse.is_trace(u)).collect());
+    let mut total_merges = 0usize;
+    for _ in 0..12 {
+        let rep = s_coarse.fabric.step_regime(reg_c, &alg);
+        total_merges += rep
+            .events
+            .iter()
+            .filter(|e| matches!(e, relog_dc::StepEvent::Merge { .. }))
+            .count();
+    }
+    assert!(total_merges >= 200, "expected aggressive merges on calm S³, got {total_merges}");
+    assert_eq!(
+        s_coarse.verify_closed_s3_boundary(),
+        0,
+        "3D link condition must preserve exact closed S³ boundary ∂T = 0 after {total_merges} aggressive merges"
+    );
+    let v_cnt = s_coarse.active_trace_count() as isize;
+    let e_cnt = s_coarse.fabric.active_hold_count(2) as isize;
+    let t_cnt = s_coarse.fabric.active_hold_count(4) as isize;
+    // For a closed 3-manifold triangulation with `∂T = 0`, every manifold triangle face is shared
+    // by exactly 2 tetrahedra (`F_man = 2 * T`), so `χ(S³) = V - E + F_man - T = V - E + T == 0`.
+    assert_eq!(
+        v_cnt - e_cnt + t_cnt,
+        0,
+        "S³ Euler characteristic V - E + T must stay 0 after {total_merges} merges (V={v_cnt}, E={e_cnt}, T={t_cnt})"
+    );
+    assert_exact_triples(&s_coarse);
 }
 
 #[test]
