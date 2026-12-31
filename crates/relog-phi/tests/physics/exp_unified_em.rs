@@ -906,12 +906,13 @@ fn unified_em_biot_savart_from_moving_soliton_and_dipole_radiation() {
             alg.coul_g_q = 512;
             alg.coul_f_q = 0; // pure source measurement first
             alg.coul_m2_q = 0;
+            alg.iso_k_q = 28;
+            alg.iso_keep_q = 3650;
+            alg.iso_well_q = 800;
             let axes = if on_electron {
                 vec![AXIS_ELECTRON, AXIS_E4, AXIS_EM]
-            } else if iso_val != Q_R {
-                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             } else {
-                vec![AXIS_E2, AXIS_E4, AXIS_EM]
+                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             };
             let reg = s.fabric.add_regime(
                 RegimeSpec {
@@ -996,6 +997,9 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
             alg.em_c2_q = 0; // keep uniform pure-E ramp `-∂_t A_x = +E0` cleanly isolated
             alg.coul_g_q = 0;
             alg.coul_f_q = 2048;
+            alg.iso_k_q = 28;
+            alg.iso_keep_q = 3650;
+            alg.iso_well_q = 800;
 
             // Uniform constant `-∂_t A_x = +E0` via `A_cur - A_prev = -E0 * (x_v - x_u)` (zero curl, zero phi!).
             let e0 = 4_000.0f64;
@@ -1007,10 +1011,8 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
             }
             let axes = if on_electron {
                 vec![AXIS_ELECTRON, AXIS_E4, AXIS_EM]
-            } else if iso_val != Q_R {
-                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             } else {
-                vec![AXIS_E2, AXIS_E4, AXIS_EM]
+                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             };
             let reg = s.fabric.add_regime(
                 RegimeSpec {
@@ -1047,6 +1049,9 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
             alg.em_c2_q = 0; // hold uniform static `B_z` background constant
             alg.coul_g_q = 0;
             alg.coul_f_q = 4096;
+            alg.iso_k_q = 28;
+            alg.iso_keep_q = 3650;
+            alg.iso_well_q = 800;
 
             for &(eid, u, v) in &edges {
                 let xm = 0.5 * (coords[u][0] + coords[v][0]);
@@ -1057,10 +1062,8 @@ fn unified_em_lorentz_inductive_wave_kick_and_magnetic_deflection() {
             }
             let axes = if on_electron {
                 vec![AXIS_ELECTRON, AXIS_E4, AXIS_EM]
-            } else if iso_val != Q_R {
-                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             } else {
-                vec![AXIS_E2, AXIS_E4, AXIS_EM]
+                vec![AXIS_E2, AXIS_E4, AXIS_ISOSPIN, AXIS_EM]
             };
             let reg = s.fabric.add_regime(
                 RegimeSpec {

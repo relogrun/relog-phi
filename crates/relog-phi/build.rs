@@ -10,6 +10,16 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn env_flag_enabled(name: &str) -> bool {
+    match env::var(name) {
+        Ok(val) => {
+            let v = val.trim();
+            !v.is_empty() && !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false")
+        }
+        Err(_) => false,
+    }
+}
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(phi_gpu_native)");
     println!("cargo:rerun-if-changed=src/backends/metal_bridge.m");
@@ -28,10 +38,10 @@ fn main() {
         return;
     }
 
-    if target_os == "macos" && env::var("PHI_DISABLE_METAL").is_err() {
+    if target_os == "macos" && !env_flag_enabled("PHI_DISABLE_METAL") {
         build_metal(&out_dir);
     } else if (target_os == "linux" || target_os == "windows")
-        && env::var("PHI_DISABLE_CUDA").is_err()
+        && !env_flag_enabled("PHI_DISABLE_CUDA")
     {
         try_build_cuda(&out_dir, target_os == "windows");
     }

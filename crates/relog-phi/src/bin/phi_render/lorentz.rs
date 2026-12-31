@@ -182,13 +182,14 @@ fn simulate_particle(
     alg.em_c2_q = 0; // hold uniform static B_z background constant (`E = 0, φ = 0`)
     alg.coul_g_q = 0;
     alg.coul_f_q = 4096;
+    alg.iso_k_q = 28;
+    alg.iso_keep_q = 3650;
+    alg.iso_well_q = 800;
 
     let axes = if on_electron {
         vec![AXIS_ELECTRON, AXIS_E4, AXIS_V4, AXIS_EM]
-    } else if iso_val != Q_R {
-        vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_ISOSPIN, AXIS_EM]
     } else {
-        vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_EM]
+        vec![AXIS_E2, AXIS_E4, AXIS_V4, AXIS_ISOSPIN, AXIS_EM]
     };
     let reg = s.fabric.add_regime(
         RegimeSpec {
