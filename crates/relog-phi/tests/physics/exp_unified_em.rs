@@ -2,14 +2,16 @@
 //!
 //! 1. Exact `relog-dc` axioms + `0`-bit kinematic Faraday (`ΔB = -curl E`), `div B = 0`,
 //!    and dynamical harmonic-gauge invariance across live `step_regime` evolution.
-//! 2. Unified wave speed `c` for scalar `φ`, transverse `A_e` (`B ≠ 0`), and longitudinal `A_e`
-//!    (`div A ≠ 0`) under a single `em_c2_q` (0-bit Hodge orthogonality).
+//! 2. Unified wave speed `c` for scalar `φ`, transverse `A_e` (`B ≠ 0`, with strictly positive
+//!    outward gauge-invariant Poynting flux `(E × B) · r̂ > 0`), and longitudinal `A_e` (`div A ≠ 0`)
+//!    under a single `em_c2_q` (0-bit Hodge orthogonality).
 //! 3. Biot–Savart magnetic field `B` from a moving charged soliton (`p⁺`, `-v`, `e⁻`, `n⁰`).
 //! 4. Unified Lorentz force in external test fields (`em_c2_q = 0, coul_g_q = 0`): uniform
 //!    inductive `E_x = -∂_t A_x` (`φ = 0`), static magnetic `B_z` (`E = 0`), right-hand-rule
 //!    signs, and pure-gauge `A = dχ` (`B = 0, E = 0`) control.
-//! 5. Transverse magnetic dipole radiation (`r >= 6`) from an accelerating `p⁺ + e⁻` pair vs a
-//!    non-accelerating dipole control (`coul_g_q = 512, coul_f_q = 0`).
+//! 5. Transverse magnetic dipole radiation (`r >= 6`) and outward inductive Poynting flux
+//!    `((-∂_t A) × B) · r̂ > 0` from an accelerating `p⁺ + e⁻` pair vs a non-accelerating dipole
+//!    control (`coul_g_q = 512, coul_f_q = 0`).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -136,6 +138,166 @@ fn unified_b_prev_on_tri(fabric: &Fabric<PhiState>, tri_edges: [(usize, i64); 3]
         b += sgn * fabric.holds[eid].prev_val;
     }
     b
+}
+
+fn solve_3x3(m: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let det_col = |c: usize| -> f64 {
+        let mut a = m;
+        a[0][c] = rhs[0];
+        a[1][c] = rhs[1];
+        a[2][c] = rhs[2];
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+            - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    };
+    Some([det_col(0) / det, det_col(1) / det, det_col(2) / det])
+}
+
+struct ShellVertex {
+    r_hat: [f64; 3],
+    inc_edges: Vec<(usize, MarkId, MarkId, [f64; 3], f64)>,
+    m_e: [[f64; 3]; 3],
+    inc_tris: Vec<(usize, [f64; 3])>,
+    m_b: [[f64; 3]; 3],
+}
+
+/// Read-only tangent-space least-squares Poynting probe on BFS shell `r ∈ [r_min, r_max]`
+/// (strictly external measurement, never read by the engine).
+struct ShellPoyntingProbe {
+    verts: Vec<ShellVertex>,
+}
+
+impl ShellPoyntingProbe {
+    fn build(
+        space: &PhiSpace,
+        coords: &[[f64; 3]],
+        dist: &[u32],
+        edges: &[(usize, MarkId, MarkId)],
+        tris: &[(usize, [(usize, i64); 3])],
+        r_min: u32,
+        r_max: u32,
+    ) -> Self {
+        let mut shell_idx_of = vec![usize::MAX; coords.len()];
+        let mut verts: Vec<ShellVertex> = Vec::new();
+        for (u, &p) in coords.iter().enumerate() {
+            if space.is_trace(u) && dist[u] >= r_min && dist[u] <= r_max {
+                let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                if r > 1e-9 {
+                    shell_idx_of[u] = verts.len();
+                    verts.push(ShellVertex {
+                        r_hat: [p[0] / r, p[1] / r, p[2] / r],
+                        inc_edges: Vec::new(),
+                        m_e: [[0.0; 3]; 3],
+                        inc_tris: Vec::new(),
+                        m_b: [[0.0; 3]; 3],
+                    });
+                }
+            }
+        }
+        for &(eid, a, b) in edges {
+            for &(u, v, sgn) in &[(a, b, 1.0f64), (b, a, -1.0f64)] {
+                let si = shell_idx_of[u];
+                if si != usize::MAX {
+                    let dr = [
+                        coords[v][0] - coords[u][0],
+                        coords[v][1] - coords[u][1],
+                        coords[v][2] - coords[u][2],
+                    ];
+                    let sv = &mut verts[si];
+                    sv.inc_edges.push((eid, a, b, dr, sgn));
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            sv.m_e[i][j] += dr[i] * dr[j];
+                        }
+                    }
+                }
+            }
+        }
+        for (ti, &(tid, _)) in tris.iter().enumerate() {
+            let m = &space.fabric.holds[tid].members;
+            let (pa, pb, pc) = (coords[m[0]], coords[m[1]], coords[m[2]]);
+            let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+            let ds = [
+                0.5 * (u[1] * v[2] - u[2] * v[1]),
+                0.5 * (u[2] * v[0] - u[0] * v[2]),
+                0.5 * (u[0] * v[1] - u[1] * v[0]),
+            ];
+            for &mv in m {
+                let si = shell_idx_of[mv];
+                if si != usize::MAX {
+                    let sv = &mut verts[si];
+                    sv.inc_tris.push((ti, ds));
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            sv.m_b[i][j] += ds[i] * ds[j];
+                        }
+                    }
+                }
+            }
+        }
+        Self { verts }
+    }
+
+    /// Returns `(s_full, s_ind)` at midpoint `t - 1/2`:
+    /// - `s_full = ∑ ((E_mid × B_mid) · r̂)` with `E_mid = -∂_t A - ∇φ_mid`
+    /// - `s_ind  = ∑ (((-∂_t A) × B_mid) · r̂)` (inductive/radiative part)
+    fn measure(&self, fabric: &Fabric<PhiState>, tris: &[(usize, [(usize, i64); 3])]) -> (f64, f64) {
+        let mut s_full = 0.0f64;
+        let mut s_ind = 0.0f64;
+        for sv in &self.verts {
+            let mut rhs_e = [0.0f64; 3];
+            let mut rhs_e_ind = [0.0f64; 3];
+            for &(eid, a, b, dr, sgn) in &sv.inc_edges {
+                let h = &fabric.holds[eid];
+                let da = (h.val - h.prev_val) as f64;
+                let dphi_cur =
+                    (fabric.marks[b].state.phi as i64 - fabric.marks[a].state.phi as i64) as f64;
+                let dphi_prev =
+                    (fabric.marks[b].prev.phi as i64 - fabric.marks[a].prev.phi as i64) as f64;
+                let e_ind = sgn * (-da);
+                let e_mid = sgn * (-da - 0.5 * (dphi_cur + dphi_prev));
+                for i in 0..3 {
+                    rhs_e[i] += e_mid * dr[i];
+                    rhs_e_ind[i] += e_ind * dr[i];
+                }
+            }
+            let mut rhs_b = [0.0f64; 3];
+            for &(ti, ds) in &sv.inc_tris {
+                let te = tris[ti].1;
+                let b_mid = 0.5
+                    * (unified_b_on_tri(fabric, te) + unified_b_prev_on_tri(fabric, te)) as f64;
+                for i in 0..3 {
+                    rhs_b[i] += b_mid * ds[i];
+                }
+            }
+            if let (Some(ev), Some(ev_ind), Some(bv)) = (
+                solve_3x3(sv.m_e, rhs_e),
+                solve_3x3(sv.m_e, rhs_e_ind),
+                solve_3x3(sv.m_b, rhs_b),
+            ) {
+                let cross = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
+                    [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ]
+                };
+                let p_full = cross(ev, bv);
+                let p_ind = cross(ev_ind, bv);
+                s_full +=
+                    p_full[0] * sv.r_hat[0] + p_full[1] * sv.r_hat[1] + p_full[2] * sv.r_hat[2];
+                s_ind += p_ind[0] * sv.r_hat[0] + p_ind[1] * sv.r_hat[1] + p_ind[2] * sv.r_hat[2];
+            }
+        }
+        (s_full, s_ind)
+    }
 }
 
 /// Seed a `B = +1` (or `L = +1` on `qe`) hedgehog Skyrmion at center `c0` with optional
@@ -588,7 +750,16 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
             ((r_hi - r_lo) as f64 / dt, dt, max_b)
         };
 
-        let measure_trans_speed = |c2: i32| -> (f64, f64, i64) {
+        let probe_tr = ShellPoyntingProbe::build(
+            &base_space,
+            &coords,
+            &dist,
+            &edges,
+            &tris,
+            r_lo as u32,
+            r_hi as u32,
+        );
+        let measure_trans_speed = |c2: i32| -> (f64, f64, i64, f64) {
             let mut s = base_space.clone();
             let mut a = PhiAlgebra::from_config(nuclei_field_config());
             a.em_c2_q = c2;
@@ -627,9 +798,14 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
             let mut s_lo = Vec::with_capacity(ticks);
             let mut s_hi = Vec::with_capacity(ticks);
             let mut max_div = 0i64;
+            let mut poynting_out = 0.0f64;
             let mut batch = GpuBatch::new();
             for t in 1..=ticks {
                 batch.step_n(&mut s.fabric, reg, &a, 1);
+                if t % 5 == 0 {
+                    let (sf, _) = probe_tr.measure(&s.fabric, &tris);
+                    poynting_out += sf;
+                }
                 let (mut e_lo, mut e_hi) = (0.0f64, 0.0f64);
                 for &(tid, te) in &tris {
                     let m = &s.fabric.holds[tid].members;
@@ -655,18 +831,23 @@ fn unified_em_shared_wave_speed_for_phi_transverse_and_longitudinal_a() {
                 }
             }
             let dt = (arrival_tick(&s_hi) - arrival_tick(&s_lo)).max(0.5);
-            ((r_hi - r_lo) as f64 / dt, dt, max_div)
+            ((r_hi - r_lo) as f64 / dt, dt, max_div, poynting_out)
         };
 
         let (c_phi, dt_phi) = measure_phi_speed(64);
         let (c_long, dt_long, max_b_long) = measure_long_speed(64);
-        let (c_tr, dt_tr, max_div_tr) = measure_trans_speed(64);
+        let (c_tr, dt_tr, max_div_tr, s_out_tr) = measure_trans_speed(64);
         println!(
-            "[unified-em-2 seed={seed}] r={r_lo}->{r_hi} em_c2=64 (15%-front): phi dt={dt_phi:.2} (c={c_phi:.3}) | long dt={dt_long:.2} (c={c_long:.3}, max|B|={max_b_long}) | trans dt={dt_tr:.2} (c={c_tr:.3}, max|divA|={max_div_tr})"
+            "[unified-em-2 seed={seed}] r={r_lo}->{r_hi} em_c2=64 (15%-front): phi dt={dt_phi:.2} (c={c_phi:.3}) | long dt={dt_long:.2} (c={c_long:.3}, max|B|={max_b_long}) | trans dt={dt_tr:.2} (c={c_tr:.3}, max|divA|={max_div_tr}, S_out={s_out_tr:+.2e})"
         );
         // Exact 0-bit Hodge orthogonality:
         assert_eq!(max_b_long, 0, "seed={seed}: longitudinal A must stay B==0 to 0 bits");
         assert_eq!(max_div_tr, 0, "seed={seed}: transverse A must stay div(A)==0 to 0 bits");
+        // Free expanding transverse EM wave (`φ = 0, div A = 0`) carries strictly positive outward Poynting flux `(E × B) · r̂ > 0`!
+        assert!(
+            s_out_tr > 0.0,
+            "seed={seed}: free transverse EM wave must carry strictly outward Poynting flux (E x B)·r_hat > 0 (got {s_out_tr:+.2e})"
+        );
         // All three modes (scalar `φ`, longitudinal `div A`, transverse `B`) travel at ONE unified speed `c`!
         assert!(
             (c_phi / c_tr - 1.0).abs() < 0.25 && (c_long / c_tr - 1.0).abs() < 0.25,
@@ -976,6 +1157,7 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
     for seed in [7u32, 42, 137] {
         let (base_space, coords) = build_s3_space(seed, 12_000);
         let n = base_space.active_trace_count();
+        let edges = collect_active_edges(&base_space.fabric);
         let tris = collect_active_tris(&base_space.fabric);
         // Find vertex closest to origin `(0, 0, 0)` for BFS far-zone shell measurement.
         let origin_u = (0..n)
@@ -986,8 +1168,9 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
             })
             .unwrap();
         let dist = bfs_distances(&base_space, origin_u);
+        let probe = ShellPoyntingProbe::build(&base_space, &coords, &dist, &edges, &tris, 5, 7);
 
-        let run_dipole = |coul_g_q: i32, coul_f_q: i32| -> (f64, f64, f64) {
+        let run_dipole = |coul_g_q: i32, coul_f_q: i32| -> (f64, f64, f64, f64, f64) {
             let mut s = base_space.clone();
             // Place `p⁺` at `(-3.2, 0, 0)` and `e⁻` at `(+3.2, 0, 0)` with stable Chemistry4Pot cores (`B=+1, L=+1`).
             seed_moving_skyrmion(&mut s, &coords, [-3.2, 0.0, 0.0], [0.0, 0.0, 0.0], 3.4, false, Q_R);
@@ -1044,7 +1227,18 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
                 HoldKind::Scope,
                 std::iter::once(reg).chain(active_traces.iter().copied()).collect(),
             );
-            step_regime_accelerated(&mut s.fabric, reg, &alg, 140);
+            let mut batch = GpuBatch::new();
+            let mut poynting_full_sum = 0.0f64;
+            let mut poynting_ind_sum = 0.0f64;
+            for chunk in 1..=14 {
+                batch.step_n_resident(&mut s.fabric, reg, &alg, 10);
+                let t = chunk * 10;
+                if (30..=110).contains(&t) {
+                    let (sf, si) = probe.measure(&s.fabric, &tris);
+                    poynting_full_sum += sf;
+                    poynting_ind_sum += si;
+                }
+            }
             let b_fin = s.baryon_charge_diff3(&alg);
             let l_fin = s.lepton_charge_diff3(&alg);
             assert_eq!((b_fin, l_fin), (1, 1), "seed={seed}: dipole must preserve B=+1, L=+1");
@@ -1065,20 +1259,26 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
                     hb_far += b * b;
                 }
             }
-            println!("  [dipole g={coul_g_q} f={coul_f_q}] B={b_fin:+} L={l_fin:+} phi=[{phi_min}, {phi_max}] d={d0:.2}->{d1:.2} far_HB={hb_far:.0}");
-            (d0, d1, hb_far)
+            println!(
+                "  [dipole g={coul_g_q} f={coul_f_q}] B={b_fin:+} L={l_fin:+} phi=[{phi_min}, {phi_max}] d={d0:.2}->{d1:.2} far_HB={hb_far:.0} S_ind={poynting_ind_sum:+.2e} S_full={poynting_full_sum:+.2e}"
+            );
+            (d0, d1, hb_far, poynting_full_sum, poynting_ind_sum)
         };
 
-        let (d0_on, d1_on, hb_on) = run_dipole(512, 1024);
+        let (d0_on, d1_on, hb_on, s_full_on, s_ind_on) = run_dipole(512, 1024);
         // Fair non-accelerating control: identical `coul_g_q = 512` source and identical turn-on/breathing,
         // with `coul_f_q = 0` so `p⁺` and `e⁻` do not mutually accelerate.
-        let (_d0_ctl, d1_ctl, hb_ctl) = run_dipole(512, 0);
+        let (_d0_ctl, d1_ctl, hb_ctl, s_full_ctl, s_ind_ctl) = run_dipole(512, 0);
         println!(
-            "[unified-em-5 DipoleRad seed={seed}] ACCEL: d={d0_on:.2}->{d1_on:.2} far_H_B(r>=6)={hb_on:.0} | NO-ACCEL CTL (g=512,f=0): d->{d1_ctl:.2} far_H_B={hb_ctl:.0} (ratio={:.1}x)",
-            hb_on / hb_ctl.max(1.0)
+            "[unified-em-5 DipoleRad seed={seed}] ACCEL: d={d0_on:.2}->{d1_on:.2} far_H_B(r>=6)={hb_on:.0} S_ind={s_ind_on:+.2e} S_full={s_full_on:+.2e} | NO-ACCEL CTL (g=512,f=0): d->{d1_ctl:.2} far_H_B={hb_ctl:.0} S_ind={s_ind_ctl:+.2e} S_full={s_full_ctl:+.2e} | HB_ratio={:.1}x S_ind_ratio={:.1}x",
+            hb_on / hb_ctl.max(1.0),
+            s_ind_on / s_ind_ctl.abs().max(1.0)
         );
-        // Accelerating `p⁺ + e⁻` pair must attract and radiate strictly more transverse `B` than
-        // the non-accelerating breathing control with identical `coul_g_q = 512`!
+        // Accelerating `p⁺ + e⁻` pair must attract and radiate strictly more transverse `B` and
+        // strictly more outward inductive Poynting flux `((-∂_t A) × B) · r̂ > 0` than the
+        // non-accelerating control (`coul_g_q = 512, coul_f_q = 0`). Meanwhile, in the near/mid
+        // zone (`r = 5..7`, `k r ~ 1`) the full Poynting flux `((-∂_t A - ∇φ) × B) · r̂` is
+        // negative (inward), reflecting electrostatic field energy flowing into the falling charges.
         assert!(
             d1_on < d1_ctl - 0.3,
             "seed={seed}: unified EM must attract p+ and e- ({d1_on:.2} vs ctl {d1_ctl:.2})"
@@ -1086,6 +1286,14 @@ fn unified_em_dipole_acceleration_radiates_transverse_b_wave() {
         assert!(
             hb_on > hb_ctl * 3.0 && hb_on > 1e6,
             "seed={seed}: accelerating p+e- dipole must radiate >= 3x more transverse B than non-accelerating control ({hb_on:.0} vs {hb_ctl:.0})"
+        );
+        assert!(
+            s_ind_on > 0.0 && s_ind_on > s_ind_ctl.abs() * 5.0,
+            "seed={seed}: accelerating dipole must carry >= 5x more outward inductive Poynting flux ((-d_t A) x B)·r_hat > 0 than non-accelerating control ({s_ind_on:+.2e} vs {s_ind_ctl:+.2e})"
+        );
+        assert!(
+            s_full_on < 0.0,
+            "seed={seed}: collapsing dipole near/mid-zone full Poynting flux (E x B)·r_hat must be inward (< 0) as Coulomb energy converts to kinetic energy (got {s_full_on:+.2e})"
         );
     }
 }
